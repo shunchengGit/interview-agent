@@ -1,0 +1,1258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>面试助手</title>
+<style>
+  :root { --text:#1f2733; --sub:#6f7887; --line:#e3e7ee; --brand:#2f6bf2; --soft:#eaf1ff;
+          --side:#dbe9f8; --side-hover:#cfe0f4; --side-on:#c3d8f2;
+          --hr:#7a4fd8; --hr-soft:#f2ecff; --me:#287786; --me-soft:#e5f4f6;
+          --bad:#d64545; --ok:#259552; --warn:#c07a10; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; background:#e7eaef; color:var(--text);
+         font:14px/1.6 -apple-system,"PingFang SC","Helvetica Neue",sans-serif; }
+  button,input,textarea,select { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  [hidden] { display:none !important; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @keyframes blink { 50% { opacity:.3; } }
+
+  .window { width:min(1180px,100%); height:min(760px,calc(100vh - 48px)); background:#fff; border-radius:12px; overflow:hidden;
+            box-shadow:0 18px 50px #0000002e, 0 0 0 1px #00000012; display:flex; position:relative; transition:width .2s; }
+  .lights { display:flex; gap:8px; }
+  .lights i { width:12px; height:12px; border-radius:50%; display:block; }
+  .lights i:nth-child(1){background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+
+  .btn { border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 14px; }
+  .btn:hover:not(:disabled) { background:#f5f7fa; }
+  .btn.primary { background:var(--brand); border-color:var(--brand); color:#fff; font-weight:600; }
+  .btn.primary:hover:not(:disabled) { background:#255ad6; }
+  .btn.sm { padding:3px 10px; font-size:12px; }
+  .btn.block { width:100%; padding:10px; }
+  .btn.danger { color:var(--bad); }
+  .input { width:100%; border:1px solid var(--line); border-radius:8px; padding:9px 12px; margin-top:6px; background:#fff; }
+  .input:focus, textarea:focus, select:focus { outline:2px solid #2f6bf233; border-color:var(--brand); }
+  .faint { color:var(--sub); font-size:12px; }
+  .muted { color:var(--sub); }
+  .row { display:flex; gap:8px; align-items:center; }
+  .between { justify-content:space-between; }
+  .grow { flex:1; }
+  .mt { margin-top:16px; }
+  .err { color:var(--bad); font-size:13px; min-height:22px; margin-top:6px; }
+
+  /* 登录 */
+  .login { position:absolute; inset:0; display:grid; place-items:center; background:linear-gradient(180deg,#dcebfb,#f5f9fe 60%,#fff); }
+  .login .lights { position:absolute; top:16px; left:16px; }
+  .login form { width:330px; background:#fff; border-radius:14px; padding:28px; box-shadow:0 10px 40px #2f6bf21f; }
+  .login h1 { margin:0 0 4px; font-size:22px; text-align:center; }
+  .login p { margin:0 0 14px; text-align:center; color:var(--sub); font-size:13px; }
+  .login label { display:block; margin-top:12px; font-size:13px; }
+
+  /* 侧边栏 */
+  .app { flex:1; min-width:0; display:flex; }
+  .side { width:256px; flex:none; background:var(--side); display:flex; flex-direction:column; padding:16px 10px 10px; }
+  .side-top { padding:0 8px; height:20px; display:flex; align-items:center; }
+  .brand { padding:18px 10px 12px; font-weight:700; font-size:16px; }
+  .brand small { font-weight:400; color:var(--sub); font-size:11px; margin-left:4px; }
+  .side-item { display:flex; align-items:center; gap:9px; width:100%; border:0; background:none; border-radius:8px; padding:8px 10px; text-align:left; }
+  .side-item:hover { background:var(--side-hover); }
+  .side-item.on { background:var(--side-on); font-weight:600; }
+  .side-item svg { width:18px; height:18px; flex:none; }
+  .side-label { padding:18px 10px 6px; font-size:12px; color:var(--sub); }
+  .recent { flex:1; min-height:0; overflow:auto; }
+  .recent .side-item { padding:7px 10px; gap:8px; }
+  .recent .side-item.on { font-weight:500; }
+  .recent .t { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .recent .time { font-size:11px; color:var(--sub); flex:none; font-variant-numeric:tabular-nums; }
+  .recent .live-dot { width:7px; height:7px; border-radius:50%; background:var(--bad); flex:none; animation:blink 1.4s infinite; }
+  .recent .live-item .time { color:var(--bad); }
+  .more-bar { display:flex; gap:4px; padding:2px 0 6px; flex:none; }
+  .recent { flex:0 1 auto; }
+  .side-foot { margin-top:auto; }
+  .more-btn { border:0; background:none; border-radius:8px; padding:6px 10px; color:var(--sub); font-size:13px; }
+  .more-btn:hover { background:var(--side-hover); color:var(--text); }
+  .recent .empty-side { padding:4px 10px; color:var(--sub); font-size:13px; }
+  .side-foot { border-top:1px solid #c7d9ee; padding-top:8px; display:flex; align-items:center; gap:4px; }
+  .me-btn { flex:1; min-width:0; display:flex; align-items:center; gap:10px; border:0; background:none; border-radius:8px; padding:6px 8px; text-align:left; }
+  .me-btn:hover { background:var(--side-hover); }
+  .me-btn.on { background:var(--side-on); }
+  .me-btn b { display:block; font-size:13px; line-height:1.3; }
+  .me-btn small { color:var(--sub); font-size:12px; }
+  .me-btn .chev { width:16px; height:16px; flex:none; color:#7d8a9c; }
+  /* 账户与设置 */
+  .settings-wrap { max-width:720px; }
+  .acct-head { display:flex; align-items:center; gap:16px; }
+  .acct-head b { font-size:16px; }
+  .acct-balance { text-align:right; padding:0 8px; line-height:1.35; }
+  .acct-balance .big-balance { font-size:24px; margin:2px 0; }
+  .section-title { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:30px 0 8px; font-weight:600; font-size:15px; }
+  .section-title .faint { font-weight:400; margin-left:8px; }
+  .resume-box { width:100%; height:150px; resize:vertical; border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:#fcfcfd; line-height:1.6; }
+  .avatar { width:32px; height:32px; border-radius:50%; background:linear-gradient(135deg,#5b8cf5,#7a4fd8); color:#fff;
+            display:grid; place-items:center; font-weight:700; flex:none; }
+  .avatar.lg { width:52px; height:52px; font-size:22px; }
+
+  /* 主区域 */
+  main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .page { flex:1; min-height:0; overflow:auto; padding:30px 36px; }
+  h2 { font-size:20px; margin:0 0 4px; }
+  .lead { color:var(--sub); margin:0 0 20px; }
+  .card { border:1px solid var(--line); border-radius:12px; padding:16px; background:#fff; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--sub); font-size:12px; font-weight:500; }
+  tr:last-child td { border-bottom:0; }
+
+  /* 新建面试首页 */
+  .home { background:linear-gradient(180deg,#dcebfb 0%,#eef5fd 42%,#fff 100%); display:flex; justify-content:center; padding-top:30px; }
+  .wizard { width:min(680px,100%); }
+  .hero { text-align:center; font-size:24px; margin:0 0 4px; color:#123b7a; }
+  .hero-sub { text-align:center; color:var(--sub); margin:0 0 22px; font-size:13px; }
+  /* 步骤条 */
+  .stepper { display:flex; justify-content:center; align-items:center; list-style:none; padding:0; margin:0 0 18px; }
+  .stepper li { display:flex; align-items:center; gap:8px; color:var(--sub); font-size:14px; }
+  .stepper li + li::before { content:""; width:56px; height:2px; border-radius:2px; background:#cddaeb; margin:0 14px; }
+  .stepper li.done + li::before { background:var(--brand); }
+  .stepper .num { width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:700;
+                  background:#fff; border:1.5px solid #c9d5e6; color:var(--sub); }
+  .stepper li.current { color:var(--text); font-weight:600; }
+  .stepper li.current .num { background:var(--brand); border-color:var(--brand); color:#fff; }
+  .stepper li.done { color:var(--text); cursor:pointer; }
+  .stepper li.done .num { background:#e1ebfd; border-color:#e1ebfd; color:var(--brand); }
+  .stepper li.done:hover { color:var(--brand); }
+  /* 步骤卡片 */
+  .wcard { background:#fff; border-radius:16px; box-shadow:0 8px 30px #2f6bf21f, 0 0 0 1px #2f6bf20f; padding:22px 24px 16px; }
+  .wbody { min-height:300px; }
+  .wlabel { display:block; font-weight:600; margin:0 0 8px; }
+  .wlabel .faint { font-weight:400; margin-left:6px; }
+  .wtext { width:100%; height:170px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; resize:vertical; line-height:1.65; background:#fcfcfd; }
+  .wtext.tall { height:250px; }
+  .wfoot { display:flex; align-items:center; gap:12px; margin-top:18px; padding-top:14px; border-top:1px solid #eef1f5; }
+  .wfoot .btn { min-width:88px; }
+  .wlabel.mt { margin-top:18px; }
+  /* 设备检测 */
+  .check-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+  .ccard { border:1px solid var(--line); border-radius:12px; padding:11px 14px; display:flex; flex-direction:column; gap:6px; background:#fff; min-width:0; transition:border-color .2s, background .2s; }
+  .ccard.ok { border-color:#bfe3cc; background:#fbfefc; }
+  .ccard.fail { border-color:#f0d39a; background:#fffbf2; }
+  .ccard.warn { border-color:#f0d39a; }
+  .chead { display:flex; align-items:center; gap:8px; }
+  .chead b { font-weight:600; }
+  .cstate { margin-left:auto; font-size:12px; color:var(--sub); white-space:nowrap; }
+  .ccard.ok .cstate { color:var(--ok); }
+  .ccard.fail .cstate, .ccard.warn .cstate { color:var(--warn); }
+  .cdesc { font-size:12px; color:var(--sub); min-height:18px; }
+  .ccard.fail .cdesc { color:#9a6208; }
+  .cfoot { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:auto; }
+  .cfoot .faint { font-size:11px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cfix { align-self:flex-start; background:var(--brand); border-color:var(--brand); color:#fff; font-weight:600; }
+  .cfix:hover:not(:disabled) { background:#255ad6 !important; }
+  .dev { min-width:0; flex:1; max-width:170px; border:1px solid var(--line); border-radius:7px; padding:3px 6px; font-size:12px; background:#fff; }
+  .cicon { width:18px; height:18px; border-radius:50%; flex:none; display:grid; place-items:center; font-size:10px; font-weight:700; color:#fff; background:#d3d9e2; }
+  .ccard.running .cicon { background:none; border:2px solid #c5d4f3; border-top-color:var(--brand); animation:spin .7s linear infinite; }
+  .ccard.ok .cicon { background:var(--ok); }
+  .ccard.ok .cicon::before { content:"✓"; }
+  .ccard.fail .cicon, .ccard.warn .cicon { background:var(--warn); }
+  .ccard.fail .cicon::before, .ccard.warn .cicon::before { content:"!"; }
+  .meter { height:7px; background:#edf0f4; border-radius:7px; overflow:hidden; }
+  .meter > i { display:block; height:100%; width:0; border-radius:7px; transition:width .08s; }
+  .meter.me > i { background:var(--me); } .meter.hr > i { background:var(--hr); } .meter.dl > i { background:var(--brand); transition:width .25s; }
+  .kv2 { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font-size:12px; }
+  .kv2 span:nth-child(odd) { color:var(--sub); }
+  .summary { display:flex; flex-wrap:wrap; gap:6px 22px; margin-top:14px; padding:10px 14px; background:#f5f8fd; border-radius:10px; font-size:13px; }
+  .summary b { font-weight:500; }
+  .resume-line { display:flex; align-items:center; gap:8px; margin-top:18px; padding:10px 14px; background:#f5f8fd; border-radius:10px; font-size:13px; }
+  .resume-line b { font-weight:500; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .saved-tip { font-weight:400; font-size:12px; color:var(--ok); margin-left:8px; transition:opacity .3s; }
+  .modal.wide { width:min(580px,100%); }
+  .modal.wide .wtext { margin-top:12px; }
+  .link { border:0; background:none; color:var(--brand); font-size:12px; padding:0 4px; }
+
+  /* 记录详情 */
+  .turns { display:flex; flex-direction:column; gap:10px; max-width:780px; }
+  .turn { max-width:88%; }
+  .turn .who { font-size:12px; font-weight:600; margin-bottom:2px; }
+  .turn .say { padding:8px 12px; border-radius:10px; }
+  .turn.hr .who { color:var(--hr); } .turn.hr .say { background:var(--hr-soft); }
+  .turn.me { align-self:flex-end; text-align:right; } .turn.me .who { color:var(--me); }
+  .turn.me .say { background:var(--me-soft); text-align:left; }
+  .stats { display:flex; gap:28px; margin:16px 0 22px; }
+  .stats b { display:block; font-size:18px; }
+
+  /* 面试中 */
+  .live-page { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .status { flex:none; padding:12px 18px; display:flex; gap:14px; align-items:center; border-bottom:1px solid var(--line); font-size:13px; }
+  .dot { width:8px; height:8px; background:#aaa; border-radius:50%; display:inline-block; margin-right:6px; }
+  .dot.on { background:var(--bad); animation:blink 1.4s infinite; }
+  .live { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 400px; }
+  .transcript { padding:16px 18px; overflow:auto; display:flex; flex-direction:column; gap:10px; border-right:1px solid var(--line); }
+  .empty { margin:auto; text-align:center; color:var(--sub); }
+  .panel { min-height:0; display:flex; flex-direction:column; background:#fbfbfd; }
+  .answer-scroll { flex:1; overflow:auto; padding:16px; }
+  .answer-hint { height:100%; display:grid; place-items:center; text-align:center; color:var(--sub); }
+  .question { font-size:15px; font-weight:600; }
+  .answer-card { margin-top:12px; border-top:1px solid var(--line); padding-top:14px; }
+  .answer-card .lead-text { font-size:18px; line-height:1.55; font-weight:700; }
+  .answer-card ul { padding-left:20px; margin-bottom:0; font-size:15px; }
+  .answer-card li { margin:4px 0; }
+  .thinking { font-weight:400; color:var(--sub); font-size:14px; }
+  .spin { display:inline-block; width:13px; height:13px; border:2px solid #cad5f5; border-top-color:var(--brand); border-radius:50%;
+          animation:spin .7s linear infinite; vertical-align:-2px; margin-right:6px; }
+  .action { flex:none; padding:12px 16px; border-top:1px solid var(--line); display:flex; gap:8px; }
+  .action .primary { flex:1; padding:10px; }
+  kbd { font-size:11px; margin-left:5px; background:#ffffff33; padding:1px 4px; border-radius:3px; }
+  /* 截图回答 */
+  /* 回答流 */
+  .acard { padding:14px 0 16px; border-bottom:1px solid var(--line); }
+  .acard:first-of-type { padding-top:2px; }
+  .acard .qline { display:flex; gap:8px; align-items:baseline; font-size:13px; color:var(--sub); }
+  .acard .qtag { flex:none; font-size:11px; font-weight:600; color:var(--hr); background:var(--hr-soft); padding:1px 7px; border-radius:5px; }
+  .acard.shotcard .qtag { color:var(--brand); background:var(--soft); }
+  .acard .qtext { min-width:0; }
+  .acard .lead-text { font-size:18px; line-height:1.55; font-weight:700; margin-top:8px; }
+  .acard ul { padding-left:20px; margin:8px 0 0; font-size:15px; }
+  .acard li { margin:4px 0; }
+  /* 旧的回答变淡，视线集中在最新一条 */
+  .acard.old { opacity:.55; }
+  .acard.old .lead-text { font-size:15px; }
+  .acard.old:hover { opacity:1; }
+  .auto-state { flex:1; display:flex; align-items:center; gap:7px; font-size:13px; color:var(--sub); min-width:0; }
+  .adot { width:8px; height:8px; border-radius:50%; background:var(--ok); flex:none; animation:blink 1.6s infinite; }
+  .auto-state.busy .adot { background:var(--brand); }
+  .auto-state.off .adot { background:#c3c9d2; animation:none; }
+  .shot-btn { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+  .shot-btn svg { width:16px; height:16px; }
+  .shot-thumb { margin-top:10px; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#1e2330; color:#c9d1e0;
+                font:11px/1.55 ui-monospace,Menlo,monospace; padding:8px 10px; max-height:120px; position:relative; }
+  .shot-thumb::after { content:"屏幕截图"; position:absolute; right:6px; top:6px; font:10px -apple-system,sans-serif; color:#fff; background:#0007; padding:1px 6px; border-radius:4px; }
+  .shot-thumb .t { color:#fff; font-weight:600; font-family:-apple-system,"PingFang SC",sans-serif; font-size:12px; margin-bottom:3px; }
+  .shot-thumb .k { color:#7fb2ff; } .shot-thumb .s { color:#9fd49f; }
+  .code { margin:10px 0 0; background:#1e2330; color:#dde3ee; border-radius:8px; padding:10px 12px; font:12px/1.6 ui-monospace,Menlo,monospace;
+          white-space:pre; overflow:auto; max-height:240px; }
+  .flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; z-index:30; }
+  .flash.on { animation:flash .3s ease-out; }
+  @keyframes flash { from { opacity:.75; } to { opacity:0; } }
+  .turn.shot { align-self:center; max-width:100%; }
+  .turn.shot .say { background:#eef2f8; color:var(--sub); font-size:12px; padding:4px 12px; border-radius:999px; }
+
+  /* 用户与设置 */
+  .account { display:flex; gap:12px; align-items:center; }
+  .big-balance { font-size:30px; font-weight:700; margin-top:6px; }
+  .kv { display:grid; grid-template-columns:80px 1fr; gap:8px; margin-top:14px; font-size:13px; }
+  .kv span:nth-child(odd) { color:var(--sub); }
+  .set-row { display:flex; align-items:center; gap:16px; padding:15px 0; border-bottom:1px solid var(--line); }
+  .set-row .desc { flex:1; }
+  .set-row .desc b { display:block; }
+  .set-row select { min-width:190px; border:1px solid var(--line); border-radius:8px; padding:7px 10px; background:#fff; }
+  .set-row textarea { width:400px; height:150px; resize:vertical; border:1px solid var(--line); border-radius:9px; padding:10px 12px; background:#fcfcfd; line-height:1.55; }
+  input[type=range] { width:180px; }
+
+  /* 小窗：只保留问题和回答 */
+  body.compact .window { width:400px; }
+  body.compact .side, body.compact .transcript, body.compact .status .billing { display:none; }
+  body.compact .live { grid-template-columns:1fr; }
+
+  /* 弹窗 */
+  .overlay { position:fixed; inset:0; background:#11131a66; display:grid; place-items:center; z-index:10; padding:20px; }
+  .modal { width:min(400px,100%); background:#fff; padding:22px; border-radius:12px; box-shadow:0 16px 50px #0003; }
+  .modal h3 { margin:0 0 8px; font-size:17px; }
+  .modal .actions { margin-top:20px; display:flex; justify-content:flex-end; gap:8px; }
+  .topup-box { display:flex; align-items:center; gap:24px; margin:16px 0 12px; padding:12px 14px; background:#f5f8fd; border-radius:10px; }
+  .topup-box > div { display:flex; flex-direction:column; line-height:1.4; }
+  .topup-box b { font-size:16px; }
+  .topup-box .btn { margin-left:auto; }
+  .toast { position:fixed; bottom:26px; left:50%; transform:translateX(-50%); background:#222; color:#fff; padding:7px 15px; border-radius:7px;
+           font-size:13px; opacity:0; pointer-events:none; transition:.2s; z-index:20; }
+  .toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<div class="window">
+
+  <!-- 登录：打开应用先登录 -->
+  <div class="login" id="login">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <form id="loginForm">
+      <h1>面试助手</h1>
+      <p>使用管理员发放的账号登录</p>
+      <label>账号<input class="input" id="username" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32"></label>
+      <label>密码<input class="input" id="password" type="password" autocomplete="current-password" maxlength="64"></label>
+      <div class="err" id="authErr"></div>
+      <button class="btn primary block" id="loginBtn">登录</button>
+    </form>
+  </div>
+
+  <div class="app" id="app" hidden>
+    <!-- 左侧：操作区 / 最近 / 用户与设置 -->
+    <aside class="side">
+      <div class="side-top"><div class="lights"><i></i><i></i><i></i></div></div>
+      <div class="brand">面试助手<small>0.1</small></div>
+      <button class="side-item" id="navNew">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+        新建面试
+      </button>
+      <div class="side-label">最近</div>
+      <div class="recent" id="recentList"></div>
+      <div class="more-bar" id="moreBar" hidden></div>
+      <div class="side-foot">
+        <button class="me-btn" id="navUser" title="账户与设置">
+          <span class="avatar" id="meAvatar"></span>
+          <span style="min-width:0;flex:1"><b id="meName"></b><small id="meBalance"></small></span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <main>
+      <!-- 新建面试 -->
+      <section class="page home" id="homePage">
+        <div class="wizard">
+          <h1 class="hero">新建面试</h1>
+          <p class="hero-sub" id="heroSub"></p>
+          <ol class="stepper" id="stepper"></ol>
+          <div class="wcard">
+            <div class="wbody">
+              <!-- 岗位信息 -->
+              <div data-pane="job">
+                <label class="wlabel" for="jd">职位描述 <span class="faint">从招聘页复制，回答会对照岗位要求</span></label>
+                <textarea id="jd" class="wtext" placeholder="粘贴本次面试的职位描述（JD）">高级后端工程师 · 交易平台
+- 负责交易核心链路的设计与开发
+- 熟悉 Go、Redis、消息队列
+- 有高并发、分布式系统设计经验</textarea>
+                <label class="wlabel mt" for="interviewRole">岗位名称 <span class="faint">默认取职位描述第一行，用于面试记录</span></label>
+                <input class="input" id="interviewRole" maxlength="40" style="margin-top:0" placeholder="例如：高级后端工程师 · 交易平台">
+                <!-- 已有简历时不单独占一步，只在这里显示 -->
+                <div class="resume-line" id="resumeLine" hidden>
+                  <span class="faint">简历</span><b id="resumeLineText"></b><span class="faint" style="flex:none">· 来自账户与设置</span><span class="grow"></span><button class="link" data-edit-resume>修改</button>
+                </div>
+              </div>
+              <!-- 简历：只在还没有保存简历时出现 -->
+              <div data-pane="resume" hidden>
+                <label class="wlabel" for="stepResume">简历 <span class="faint">只需填写一次，之后每场面试自动使用</span><span class="saved-tip" id="stepResumeSaved"></span></label>
+                <textarea id="stepResume" class="wtext tall" placeholder="粘贴简历文本，纯文本即可"></textarea>
+              </div>
+              <!-- 设备检测 -->
+              <div data-pane="check" hidden>
+                <div class="row between"><span class="wlabel" style="margin:0">设备检测 <span class="faint">请先打开会议软件，确认两路声音都能听到</span></span><button class="link" id="recheck">全部重新检测</button></div>
+                <div class="check-grid">
+                  <!-- 麦克风 -->
+                  <div class="ccard" data-check="mic">
+                    <div class="chead"><span class="cicon"></span><b>麦克风（我）</b><span class="cstate ptext"></span></div>
+                    <div class="cdesc" id="micDesc">点击“开始测试”后说几句话</div>
+                    <div class="meter me"><i id="micMeter"></i></div>
+                    <div class="cfoot">
+                      <select class="dev" id="micDevice" title="选择麦克风"><option>系统默认麦克风</option></select>
+                      <button class="btn sm" data-act="mic">开始测试</button>
+                    </div>
+                    <button class="btn sm cfix" hidden></button>
+                  </div>
+                  <!-- 系统音频 -->
+                  <div class="ccard" data-check="system">
+                    <div class="chead"><span class="cicon"></span><b>面试官声音</b><span class="cstate ptext"></span></div>
+                    <div class="cdesc" id="systemDesc">采集电脑播放的声音，用于识别面试官说话</div>
+                    <div class="meter hr"><i id="systemMeter"></i></div>
+                    <div class="cfoot">
+                      <span class="faint" id="systemInfo">采集全部系统声音</span>
+                      <button class="btn sm" data-act="system" id="systemTestBtn">播放测试声</button>
+                    </div>
+                    <button class="btn sm cfix" hidden></button>
+                  </div>
+                  <!-- 转写模型 -->
+                  <div class="ccard" data-check="model">
+                    <div class="chead"><span class="cicon"></span><b>本地中文转写</b><span class="cstate ptext"></span></div>
+                    <div class="cdesc" id="modelDesc">语音在本机转写，不上传</div>
+                    <div class="meter dl"><i id="modelMeter"></i></div>
+                    <div class="cfoot"><span class="faint" id="modelInfo">约 620 MB · 只需下载一次</span></div>
+                    <button class="btn sm cfix" hidden></button>
+                  </div>
+                  <!-- 网络与余额 -->
+                  <div class="ccard" data-check="network">
+                    <div class="chead"><span class="cicon"></span><b>网络与余额</b><span class="cstate ptext"></span></div>
+                    <div class="cdesc" id="networkDesc">检查服务连接和账户余额</div>
+                    <div class="kv2" id="networkKv"></div>
+                    <button class="btn sm cfix" hidden></button>
+                  </div>
+                </div>
+                <div class="summary">
+                  <span><span class="faint">岗位</span> <b id="sumRole"></b> <button class="link" id="sumRoleEdit">修改</button></span>
+                  <span><span class="faint">简历</span> <b id="sumResume"></b> <button class="link" data-edit-resume>修改</button></span>
+                </div>
+              </div>
+            </div>
+            <div class="wfoot">
+              <button class="btn" id="prevStep">上一步</button>
+              <span class="grow faint" id="checkHint"></span>
+              <button class="btn primary" id="nextStep">下一步</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- 面试记录详情 -->
+      <section class="page" id="recordPage" hidden>
+        <div class="row between"><h2 id="recTitle"></h2><button class="btn sm danger" id="recDelete">删除</button></div>
+        <div class="stats">
+          <div><span class="faint">时间</span><b id="recTime"></b></div>
+          <div><span class="faint">时长</span><b id="recDur"></b></div>
+          <div><span class="faint">费用</span><b id="recCost"></b></div>
+        </div>
+        <div class="turns" id="recTurns"></div>
+      </section>
+
+      <!-- 账户与设置 -->
+      <section class="page" id="accountPage" hidden>
+        <div class="settings-wrap">
+          <h2>账户与设置</h2>
+          <p class="lead">修改后自动保存。</p>
+
+          <div class="card acct-head">
+            <div class="avatar lg" id="userAvatar"></div>
+            <div class="grow"><b id="userName"></b><div class="faint">账号 <span id="userId"></span> · 由管理员发放</div></div>
+            <div class="acct-balance"><div class="faint">余额</div><div class="big-balance" id="userBalance"></div><div class="faint" id="userMinutes"></div></div>
+            <button class="btn primary" id="userRecharge">如何充值</button>
+          </div>
+
+          <div class="section-title" id="resumeSection">
+            <span>简历 <span class="faint">每场新建面试都会自动使用这份简历</span><span class="saved-tip" id="resumeSaved"></span></span>
+          </div>
+          <textarea id="resume" class="resume-box" placeholder="粘贴简历文本，纯文本即可"></textarea>
+
+          <div class="section-title"><span>面试偏好</span></div>
+          <div class="set-row"><div class="desc"><b>回答长度</b><span class="faint">面试中建议保持简洁</span></div><select id="setLength"><option value="brief">简洁 · 2 个要点</option><option value="std">标准 · 3 个要点</option></select></div>
+          <div class="set-row"><div class="desc"><b>回答字号</b></div><div class="row"><input type="range" id="setFont" min="15" max="22"><span id="fontValue" class="faint"></span></div></div>
+
+          <div class="section-title"><span>账号</span></div>
+          <div class="set-row"><div class="desc"><b>退出登录</b><span class="faint">本机的面试记录和设置会保留。修改密码请联系管理员。</span></div><button class="btn" id="logoutBtn">退出登录</button></div>
+        </div>
+      </section>
+
+      <!-- 面试中 -->
+      <section class="live-page" id="liveView" hidden>
+        <div class="status">
+          <span><span class="dot" id="dot"></span><b id="state"></b></span>
+          <span class="faint" id="clock">00:00</span>
+          <span class="faint billing">¥0.1 / 分钟</span>
+          <span class="grow"></span>
+          <button class="btn sm" id="compactBtn">小窗</button>
+          <button class="btn sm danger" id="endBtn">结束面试</button>
+        </div>
+        <div class="live">
+          <div class="transcript" id="transcript"></div>
+          <div class="panel">
+            <!-- 回答流：面试官每问一个问题、每截一次图，都自动生成一张回答卡片，最新的在最上面 -->
+            <div class="answer-scroll" id="answerFeed">
+              <div class="answer-hint" id="answerHint">面试官提问后会自动回答<br>屏幕上有题目时，点“截图回答”或按 ⌘ + ⇧ + S</div>
+            </div>
+            <div class="action">
+              <span class="auto-state" id="autoState"><span class="adot"></span>正在聆听，问题结束后自动回答</span>
+              <button class="btn shot-btn" id="shotBtn" disabled title="截取屏幕并直接回答（⌘ + ⇧ + S）">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>截图回答
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="overlay" id="overlay" hidden><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+<div class="flash" id="flash"></div>
+
+<script>
+const $ = id => document.getElementById(id)
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const rand = (a, b) => a + Math.random() * (b - a)
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n }
+const PRICE = 0.1
+const DAY = 864e5
+const money = n => "¥" + Number(n).toFixed(2)
+const KEY = "interview_agent_prototype_v6"
+// 演示账号自带一份示例简历；清除本地数据后会走“第一次填写简历”的流程
+const SAMPLE_RESUME = `李明 · 后端工程师 · 5 年经验
+2021–至今 某电商公司 · 订单中台
+- 主导订单服务从单体拆分为微服务（Go）
+- 下单接口 P99 从 480ms 优化到 120ms
+技术栈：Go、MySQL、Redis、Kafka、Kubernetes`
+
+// ---------- 数据（原型用 localStorage 模拟服务端） ----------
+function seedRecords() {
+  const now = Date.now()
+  return [
+    { id:"r3", at:now - 13*36e5, role:"高级后端工程师 · 交易平台", seconds:1920, cost:3.2, turns:[
+      {who:"hr",text:"先做个简单的自我介绍吧。"},{who:"me",text:"面试官您好，我是李明，做了五年后端开发，主要在电商订单中台。"},
+      {who:"hr",text:"讲讲你们订单库是怎么拆分的？"},{who:"me",text:"我们按用户 ID 分库，迁移时用双写加对账，分三批灰度切流。"}]},
+    { id:"r2", at:now - DAY - 3*36e5, role:"Go 开发工程师 · 支付中台", seconds:2520, cost:4.2, turns:[
+      {who:"hr",text:"支付回调重复了怎么处理？"},{who:"me",text:"用支付单号做幂等键，状态机只允许单向流转。"}]},
+    { id:"r1", at:now - 2*DAY - 5*36e5, role:"后端开发 · 电商搜索", seconds:1500, cost:2.5, turns:[
+      {who:"hr",text:"搜索结果的排序是怎么做的？"},{who:"me",text:"召回之后做两阶段排序，粗排用规则，精排用模型打分。"}]},
+    // 再补一些较早的示例，让“查看更多 / 收起”有内容可演示
+    ...[["Java 后端 · 会员系统",3],["后端工程师 · 物流调度",4],["Go 工程师 · 广告投放",5],["服务端开发 · 即时通讯",5],
+        ["后端开发 · 风控平台",7],["高级工程师 · 数据中台",9],["后端工程师 · 内容推荐",12],["Go 开发 · 云原生网关",15],
+        ["后端开发 · SaaS 计费",18],["服务端工程师 · 游戏后台",21],["Java 工程师 · 金融核心",26],["后端开发 · 直播互动",30],
+        ["Go 工程师 · 交易撮合",36],["后端工程师 · 供应链",41]]
+      .map(([role, d], i) => ({ id:"s" + i, at:now - d*DAY - (i % 5)*36e5, role, seconds:1200 + i*120, cost:Math.round((20 + i*2)) / 10,
+        turns:[{who:"hr",text:"先做个简单的自我介绍吧。"},{who:"me",text:"面试官您好，我是李明，做了五年后端开发。"}] })),
+  ]
+}
+const initial = () => ({ session:null, accounts:{ demo:{ password:"123456", balance:20 } }, records:seedRecords(),
+  settings:{ length:"std", font:18 }, profile:{ resume:SAMPLE_RESUME, jd:"" }, modelReady:false })
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY))
+    if (d?.accounts?.demo) return { ...initial(), ...d, settings:{ ...initial().settings, ...d.settings } }
+    // 沿用 v5 的余额、简历、设置和用户自己产生的记录，并补上新的示例记录
+    const v5 = JSON.parse(localStorage.getItem("interview_agent_prototype_v5"))
+    if (v5?.accounts?.demo) {
+      const own = (v5.records || []).filter(r => !["r1", "r2", "r3"].includes(r.id))
+      return { ...initial(), ...v5, settings:{ ...initial().settings, ...v5.settings }, records:[...own, ...seedRecords()] }
+    }
+    // 沿用上一版的数据，但不沿用登录状态，打开后先登录
+    const v4 = JSON.parse(localStorage.getItem("interview_agent_prototype_v4"))
+    if (v4?.accounts?.demo) return { ...initial(), ...v4, settings:{ ...initial().settings, ...v4.settings }, session:null }
+    // 沿用更早版本原型里的余额、简历和设置
+    const base = initial(), old = JSON.parse(localStorage.getItem("interview_agent_prototype_v3"))
+    if (old?.accounts?.demo) {
+      base.accounts.demo.balance = old.accounts.demo.balance
+      base.profile = old.profile || null
+      base.settings = { ...base.settings, ...old.settings }
+      base.modelReady = !!old.modelReady
+    }
+    return base
+  } catch { return initial() }
+}
+let DB = load()
+// 旧版本没存过简历时，之前界面会显示示例简历；沿用这个行为，避免老用户突然变成没有简历
+if (!DB.profile || DB.profile.resume === undefined) DB.profile = { ...(DB.profile || {}), resume:SAMPLE_RESUME }
+// 演示“第一次使用、还没有简历”的流程：在地址后加 #noresume 打开
+if (location.hash === "#noresume") DB.profile = { ...DB.profile, resume:"" }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)) } catch {} }
+const me = () => DB.session ? DB.accounts[DB.session] : null
+const balance = () => me()?.balance ?? 0
+
+function relTime(ts) {
+  const diff = Date.now() - ts, m = Math.floor(diff / 6e4), h = Math.floor(diff / 36e5)
+  if (m < 1) return "刚刚"
+  if (m < 60) return m + "分钟前"
+  if (h < 24) return h + "小时前"
+  const days = Math.round((new Date().setHours(0,0,0,0) - new Date(ts).setHours(0,0,0,0)) / DAY)
+  if (days === 1) return "昨天"
+  if (days < 7) return days + "天前"
+  const t = new Date(ts); return `${t.getMonth() + 1}月${t.getDate()}日`
+}
+const dur = s => s < 60 ? `${s} 秒` : `${Math.round(s / 60)} 分钟`
+
+// ---------- 通用 ----------
+function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800) }
+function modal(build) { $("modal").innerHTML = ""; build($("modal")); $("overlay").hidden = false }
+function closeModal() { $("overlay").hidden = true; $("modal").innerHTML = "" }
+function confirmBox(title, body, ok = "确定", cancel = "取消") {
+  return new Promise(resolve => modal(m => {
+    m.append(el("h3", null, title), el("div", "muted", body))
+    const a = el("div", "actions"), c = el("button", "btn", cancel), o = el("button", "btn primary", ok)
+    c.onclick = () => { closeModal(); resolve(false) }; o.onclick = () => { closeModal(); resolve(true) }
+    a.append(c, o); m.append(a)
+  }))
+}
+
+// ---------- 登录 ----------
+$("username").oninput = $("password").oninput = () => $("authErr").textContent = ""
+$("loginForm").onsubmit = async e => {
+  e.preventDefault()
+  const name = $("username").value.trim(), password = $("password").value
+  if (!name || !password) return $("authErr").textContent = "请输入账号和密码"
+  $("loginBtn").disabled = true; $("loginBtn").textContent = "登录中…"
+  await sleep(300)
+  $("loginBtn").disabled = false; $("loginBtn").textContent = "登录"
+  // 原型：前端比对；真实实现由服务端校验密码哈希并限制错误次数
+  if (!DB.accounts[name] || DB.accounts[name].password !== password) {
+    $("password").value = ""; $("password").focus(); $("authErr").textContent = "账号或密码错误"; return
+  }
+  DB.session = name; save(); $("password").value = ""; $("authErr").textContent = ""; enter()
+}
+function enter() { $("login").hidden = true; $("app").hidden = false; reset(); applySettings(); show("home") }
+async function logout() {
+  if (isActive() && !(await confirmBox("结束面试并退出登录？", "退出后将停止计费，本场面试不会保存。", "退出登录"))) return
+  stop(); reset(); checkRun++; stopMic(); DB.session = null; save()
+  document.body.classList.remove("compact"); closeModal()
+  $("app").hidden = true; $("login").hidden = false; $("username").focus()
+}
+$("logoutBtn").onclick = logout
+
+// ---------- 导航 ----------
+const PAGES = ["home", "record", "account"]
+let view = { page:"home", recordId:null }
+function show(page, recordId = null) {
+  if (page !== "live") document.body.classList.remove("compact")
+  if (page !== "home") { checkRun++; stopMic() }      // 离开首页时中断检测
+  view = { page, recordId }
+  $("liveView").hidden = page !== "live"
+  for (const p of PAGES) $(p + "Page").hidden = p !== page
+  if (page === "home") enterHome()
+  if (page === "record") renderRecord(recordId)
+  if (page === "account") { renderUser(); renderSettings() }
+  renderSide()
+}
+$("navNew").onclick = () => {
+  // 同一时间只允许一场面试
+  if (isActive()) { toast("已有面试在进行中"); return show("live") }
+  show("home")
+}
+$("navUser").onclick = () => show("account")
+
+// 最近列表：默认 5 条，“查看更多”每次多展开 10 条，“收起”回到 5 条
+const RECENT_BASE = 5, RECENT_STEP = 10
+let shownCount = RECENT_BASE
+function renderSide() {
+  $("navNew").classList.toggle("on", view.page === "home")
+  $("navUser").classList.toggle("on", view.page === "account")
+  $("meName").textContent = DB.session || ""
+  $("meAvatar").textContent = (DB.session || "?").slice(0, 1).toUpperCase()
+  $("meBalance").textContent = "余额 " + money(balance())
+  const list = $("recentList"); list.innerHTML = ""
+  if (isActive()) {
+    const b = el("button", "side-item live-item" + (view.page === "live" ? " on" : ""))
+    const t = el("span", "time", S.paused ? "已暂停" : $("clock").textContent); t.id = "activeTime"
+    b.append(el("span", "live-dot"), el("span", "t", roleName()), t)
+    b.title = "进行中的面试"; b.onclick = () => show("live"); list.append(b)
+  }
+  if (!DB.records.length && !isActive()) list.append(el("div", "empty-side", "还没有面试记录"))
+  // 当前打开的记录如果在折叠区，自动展开到能看到它
+  const openIdx = view.page === "record" ? DB.records.findIndex(r => r.id === view.recordId) : -1
+  if (openIdx >= shownCount) shownCount = Math.ceil((openIdx + 1 - RECENT_BASE) / RECENT_STEP) * RECENT_STEP + RECENT_BASE
+  shownCount = Math.max(RECENT_BASE, Math.min(shownCount, DB.records.length))
+  DB.records.slice(0, shownCount).forEach(r => {
+    const b = el("button", "side-item" + (view.page === "record" && view.recordId === r.id ? " on" : ""))
+    b.append(el("span", "t", r.role), el("span", "time", relTime(r.at)))
+    b.title = r.role; b.onclick = () => show("record", r.id); list.append(b)
+  })
+  // “查看更多 / 收起”固定在列表下方，展开很多条时也不会被滚出视野
+  const rest = DB.records.length - shownCount, bar = $("moreBar"); bar.innerHTML = ""
+  bar.hidden = !(rest > 0 || shownCount > RECENT_BASE)
+  if (rest > 0) {
+    const more = el("button", "more-btn", `查看更多 (${rest})`)
+    more.onclick = () => { const top = list.scrollTop; shownCount += RECENT_STEP; renderSide(); list.scrollTop = top }
+    bar.append(more)
+  }
+  if (shownCount > RECENT_BASE) {
+    const fold = el("button", "more-btn", "收起")
+    fold.onclick = () => { shownCount = RECENT_BASE; renderSide(); list.scrollTop = 0 }
+    bar.append(fold)
+  }
+}
+function renderBalance() {
+  $("meBalance").textContent = "余额 " + money(balance())
+  $("userBalance").textContent = money(balance())
+  $("userMinutes").textContent = `约可面试 ${Math.floor(balance() / PRICE)} 分钟`
+}
+
+// ---------- 新建面试 ----------
+let roleEdited = false, draftRole = ""
+if (DB.profile) { if (DB.profile.resume) $("resume").value = DB.profile.resume; if (DB.profile.jd) $("jd").value = DB.profile.jd }
+// 只保存职位描述；简历统一走 setResume，空值不会覆盖已保存的简历
+function saveProfile() { DB.profile = { ...(DB.profile || {}), jd:$("jd").value.trim() }; save() }
+function roleName() { return draftRole || $("interviewRole").value.trim() || "未命名面试" }
+// 岗位名称默认取职位描述第一行，用户改过后不再覆盖
+function syncRole() { if (!roleEdited) $("interviewRole").value = ($("jd").value.trim().split("\n")[0] || "").slice(0, 40) }
+$("jd").oninput = () => { syncRole(); updateStartState() }
+$("jd").onchange = saveProfile
+$("interviewRole").oninput = () => { roleEdited = !!$("interviewRole").value.trim(); updateStartState() }
+// ---------- 简历：全应用只有一份，保存在「账户与设置」 ----------
+// 新建面试读取的就是这一份；任何地方修改都直接改它，并自动保存
+// 以已保存的内容为准（设置页的输入框正在编辑时，它的值还不一定是保存后的）
+const resumeText = () => (DB.profile?.resume || "").trim()
+const resumeTitle = () => resumeText().split("\n")[0]
+function setResume(v) {
+  v = v.trim()
+  if (!v || v === resumeText()) return false   // 不保存空简历，避免误清空
+  $("resume").value = v
+  DB.profile = { ...(DB.profile || {}), resume:v, jd:$("jd").value.trim() }; save(); return true
+}
+// 输入停顿 600ms 后自动保存，并在旁边短暂提示“已保存”
+function autosave(input, tipEl) {
+  let timer = 0
+  input.addEventListener("input", () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (!input.value.trim()) { if (tipEl) tipEl.textContent = ""; return }
+      if (setResume(input.value) && tipEl) { tipEl.textContent = "✓ 已保存"; clearTimeout(tipEl._h); tipEl._h = setTimeout(() => tipEl.textContent = "", 1500) }
+    }, 600)
+  })
+  input.addEventListener("blur", () => setResume(input.value))   // 失去焦点时立即保存，不等计时器
+}
+
+// ---------- 新建面试步骤 ----------
+// 已有简历：岗位信息 → 设备检测（两步）
+// 还没有简历：岗位信息 → 简历 → 设备检测（三步，简历只在第一次出现）
+let steps = ["job", "check"], step = "job"
+const STEP_NAMES = { job:"岗位信息", resume:"简历", check:"设备检测" }
+const stepValid = s => s === "job" ? !!($("jd").value.trim() && $("interviewRole").value.trim())
+                     : s === "resume" ? !!$("stepResume").value.trim() : true
+function buildSteps() {
+  steps = resumeText() ? ["job", "check"] : ["job", "resume", "check"]
+  $("stepper").innerHTML = steps.map((s, i) => `<li data-step="${s}"><span class="num">${i + 1}</span>${STEP_NAMES[s]}</li>`).join("")
+  $("stepper").querySelectorAll("li").forEach(li => li.onclick = () => { if (li.classList.contains("done")) goStep(li.dataset.step) })
+  $("heroSub").textContent = steps.length === 2
+    ? "填写岗位、检测设备，就能开始。按 ¥0.1/分钟计费，回答不另收费"
+    : "第一次使用需要填写简历，以后会自动使用。按 ¥0.1/分钟计费"
+}
+function goStep(s) {
+  const idx = steps.indexOf(s)
+  // 不能跳过没填好的步骤
+  for (let i = 0; i < idx; i++) if (!stepValid(steps[i])) return goStep(steps[i])
+  if (step === "resume" && s !== "resume") setResume($("stepResume").value)
+  step = s
+  document.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== s)
+  $("stepper").querySelectorAll("li").forEach((li, i) => {
+    li.classList.toggle("current", i === idx); li.classList.toggle("done", i < idx)
+    li.querySelector(".num").textContent = i < idx ? "✓" : i + 1
+  })
+  $("prevStep").hidden = idx === 0
+  renderResumeLine()
+  if (s === "check") {
+    $("sumRole").textContent = $("interviewRole").value.trim()
+    // 每次进入都确认麦克风和余额；已通过的系统声音、已下载的模型不重复检测
+    runChecks()
+  } else { checkRun++; stopMic() }
+  updateStartState()
+  const focus = { job:"jd", resume:"stepResume" }[s]; if (focus) $(focus).focus({ preventScroll:true })
+}
+function renderResumeLine() {
+  const has = !!resumeText()
+  $("resumeLine").hidden = !has
+  $("resumeLineText").textContent = has ? resumeTitle() : ""
+  $("sumResume").textContent = has ? resumeTitle() : "未填写"
+}
+// 已有简历时点“修改”：弹窗编辑，改的就是设置里的那一份
+document.addEventListener("click", e => { if (e.target.closest("[data-edit-resume]")) openResumeEditor() })
+function openResumeEditor() {
+  modal(m => {
+    m.classList.add("wide")
+    m.append(el("h3", null, "修改简历"))
+    m.append(el("div", "muted", "这是「账户与设置」中保存的简历，修改后自动保存，本场及以后的面试都会使用新版本。"))
+    const ta = el("textarea", "wtext tall"); ta.value = $("resume").value
+    const tip = el("span", "saved-tip")
+    m.append(ta)
+    const a = el("div", "actions"), done = el("button", "btn primary", "完成")
+    const left = el("span", "grow faint"); left.append(tip)
+    a.style.alignItems = "center"; a.prepend(left)
+    done.onclick = () => {
+      if (!ta.value.trim()) return toast("简历不能为空")
+      setResume(ta.value); closeModal(); $("modal").classList.remove("wide"); renderResumeLine(); toast("简历已更新")
+    }
+    a.append(done); m.append(a)
+    autosave(ta, tip)
+    setTimeout(() => ta.focus())
+  })
+}
+$("sumRoleEdit").onclick = () => goStep("job")
+$("prevStep").onclick = () => goStep(steps[steps.indexOf(step) - 1])
+$("nextStep").onclick = () => {
+  if ($("nextStep").disabled) return
+  const idx = steps.indexOf(step)
+  if (idx < steps.length - 1) goStep(steps[idx + 1]); else beginInterview()
+}
+$("stepResume").addEventListener("input", () => updateStartState())
+autosave($("stepResume"), $("stepResumeSaved"))
+// 设备检测之前的步骤，按 ⌘ + 回车进入下一步
+document.addEventListener("keydown", e => {
+  if ($("homePage").hidden || !$("overlay").hidden || step === "check") return
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("nextStep").click() }
+})
+function enterHome() {
+  syncRole()
+  $("stepResume").value = $("resume").value
+  buildSteps()
+  goStep("job")
+}
+function updateStartState() {
+  const next = $("nextStep"), hint = $("checkHint")
+  if (step !== "check") {
+    next.textContent = "下一步"
+    next.disabled = !stepValid(step)
+    hint.textContent = step === "job" && !$("jd").value.trim() ? "请粘贴职位描述"
+      : step === "job" && !$("interviewRole").value.trim() ? "请填写岗位名称"
+      : step === "resume" && !$("stepResume").value.trim() ? "请粘贴简历"
+      : `下一步：${STEP_NAMES[steps[steps.indexOf(step) + 1]]}`
+    return
+  }
+  const NAMES = { mic:"麦克风", system:"面试官声音", model:"转写模型", network:"网络与余额" }
+  const by = st => Object.keys(checks).filter(k => checks[k] === st || (st === "running" && checks[k] === "idle")).map(k => NAMES[k])
+  const failed = by("fail"), running = by("running"), warned = by("warn")
+  next.textContent = "开始面试"
+  next.disabled = !!(failed.length || running.length)
+  hint.textContent = failed.length ? `请先处理：${failed.join("、")}`
+    : running.length ? `正在检测：${running.join("、")}…`
+    : warned.length ? `可以开始 · ${warned.join("、")}有提醒`
+    : `准备就绪 · 按 ${money(PRICE)}/分钟计费`
+}
+
+// ---------- 设备检测 ----------
+// 进入这一步自动检测；每项都能单独重测，失败时给出具体处理办法
+// 状态：idle 未开始 / running 检测中 / ok 通过 / warn 可以开始但有提醒 / fail 必须处理
+const checks = { mic:"idle", system:"idle", model:"idle", network:"idle" }
+let checkRun = 0, micStream = null, micFrame = 0, micCtx = null
+const card = name => document.querySelector(`.ccard[data-check="${name}"]`)
+function setCheck(name, status, state, desc, fix) {
+  checks[name] = status
+  const c = card(name)
+  for (const k of ["ok", "running", "fail", "warn"]) c.classList.toggle(k, status === k)
+  c.querySelector(".cstate").textContent = state || ""
+  if (desc != null) c.querySelector(".cdesc").textContent = desc
+  const b = c.querySelector(".cfix"); b.hidden = !fix
+  if (fix) { b.textContent = fix.label; b.onclick = fix.run }
+  if (name === "system") $("systemTestBtn").hidden = !DB.sysAuthorized
+  updateStartState()
+}
+const SYS_PATH = "系统设置 › 隐私与安全性"
+function stopMic() {
+  cancelAnimationFrame(micFrame); micStream?.getTracks().forEach(t => t.stop()); micStream = null
+  micCtx?.close().catch(() => {}); micCtx = null
+  if ($("micMeter")) $("micMeter").style.width = 0
+}
+$("recheck").onclick = () => runChecks(true)
+function runChecks(all = false) {
+  const id = ++checkRun
+  // 已经通过的项不重复检测（麦克风除外，每场都确认一次）；“全部重新检测”时都重跑
+  checkMic(id)
+  if (all || checks.system !== "ok") checkSystem(id)
+  if (all || checks.model !== "ok") checkModel()
+  checkNetwork(id)
+}
+document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => {
+  if (b.dataset.act === "mic") checkMic(checkRun)
+  if (b.dataset.act === "system") testSystem(checkRun)
+})
+
+// 麦克风：请求权限 → 列出设备 → 实时电平，听到持续的声音即通过
+async function checkMic(id, deviceId) {
+  stopMic(); setCheck("mic", "running", "检测中", "请说几句话，电平条会随声音跳动")
+  $("micMeter").parentElement.hidden = false
+  try {
+    const constraints = { audio: deviceId ? { deviceId:{ exact:deviceId } } : true }
+    micStream = await Promise.race([navigator.mediaDevices.getUserMedia(constraints), sleep(3000).then(() => { throw Error("timeout") })])
+    if (id !== checkRun) return stopMic()
+    await listMics(micStream)
+    micCtx = new AudioContext(); const an = micCtx.createAnalyser(); an.fftSize = 512
+    micCtx.createMediaStreamSource(micStream).connect(an)
+    const buf = new Uint8Array(an.fftSize); let peaks = 0; const deadline = Date.now() + 8000
+    const tick = () => {
+      if (id !== checkRun) return stopMic()
+      an.getByteTimeDomainData(buf); let max = 0; for (const v of buf) max = Math.max(max, Math.abs(v - 128))
+      const pct = Math.min(100, max / 64 * 100); $("micMeter").style.width = pct + "%"
+      if (pct > 15 && ++peaks > 10) { stopMic(); return setCheck("mic", "ok", "正常", `已听到你的声音 · ${micLabel()}`) }
+      if (Date.now() > deadline) {
+        stopMic()
+        return setCheck("mic", "fail", "没有声音", "没有检测到声音。检查麦克风是否静音，或换一个麦克风再试",
+          { label:"重新测试", run:() => checkMic(checkRun, $("micDevice").value || undefined) })
+      }
+      micFrame = requestAnimationFrame(tick)
+    }
+    tick()
+  } catch (e) {
+    if (id !== checkRun) return
+    if (e?.name === "NotAllowedError") {
+      return setCheck("mic", "fail", "未授权", `需要麦克风权限：${SYS_PATH} › 麦克风，勾选“面试助手”`,
+        { label:"已授权，重试", run:() => checkMic(checkRun) })
+    }
+    // 原型：浏览器没有弹出授权框时用模拟信号，真实客户端走上面的未授权分支
+    await simulateLevel("micMeter", 1300); if (id !== checkRun) return
+    setCheck("mic", "ok", "正常", "已就绪（原型模拟信号）")
+  }
+}
+async function listMics(stream) {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput")
+    const cur = stream.getAudioTracks()[0]?.getSettings().deviceId
+    const sel = $("micDevice"); sel.innerHTML = ""
+    devs.forEach((d, i) => { const o = el("option", null, d.label || `麦克风 ${i + 1}`); o.value = d.deviceId; o.selected = d.deviceId === cur; sel.append(o) })
+    if (!devs.length) sel.append(el("option", null, "系统默认麦克风"))
+  } catch {}
+}
+const micLabel = () => $("micDevice").selectedOptions[0]?.textContent || "系统默认麦克风"
+$("micDevice").onchange = e => checkMic(checkRun, e.target.value)
+
+// 面试官声音：首次需要“录屏与系统录音”权限；授权后播放一段测试声确认能采集到
+async function checkSystem(id) {
+  if (!DB.sysAuthorized) {
+    return setCheck("system", "fail", "需要授权", `首次使用需要授权：${SYS_PATH} › 录屏与系统录音，勾选“面试助手”`,
+      { label:"去授权", run:() => authorizeSystem(checkRun) })
+  }
+  setCheck("system", "running", "检测中", "正在检测系统声音…")
+  await simulateLevel("systemMeter", 1000); if (id !== checkRun) return
+  setCheck("system", "ok", "正常", "已能采集系统声音。可以播放测试声再确认一次")
+}
+async function authorizeSystem(id) {
+  setCheck("system", "running", "等待授权", "已打开系统设置，勾选后回到这里…")
+  await sleep(1400); if (id !== checkRun) return      // 原型：模拟用户在系统设置里完成授权
+  DB.sysAuthorized = true; save()
+  testSystem(id)
+}
+async function testSystem(id) {
+  if (!DB.sysAuthorized) return checkSystem(id)
+  setCheck("system", "running", "播放中", "正在播放测试声，电平条应随之跳动")
+  playTone()
+  await simulateLevel("systemMeter", 1600); if (id !== checkRun) return
+  setCheck("system", "ok", "正常", "已采集到测试声")
+}
+function playTone() {
+  try {
+    const ctx = new AudioContext(), o = ctx.createOscillator(), g = ctx.createGain()
+    o.frequency.value = 660; g.gain.value = 0.04; o.connect(g).connect(ctx.destination)
+    o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.2); o.stop(ctx.currentTime + 1.3)
+    setTimeout(() => ctx.close(), 1500)
+  } catch {}
+}
+
+// 转写模型：首次下载，离开这一步也会继续，不和 checkRun 绑定
+let modelDownloading = false
+async function checkModel() {
+  if (DB.modelReady) {
+    $("modelMeter").parentElement.hidden = true
+    $("modelInfo").textContent = "Qwen3-ASR · 中英混合 · 已下载"
+    return setCheck("model", "ok", "已就绪", "语音在本机转写，不上传")
+  }
+  if (modelDownloading) return
+  modelDownloading = true; $("modelMeter").parentElement.hidden = false
+  const total = 620
+  for (let got = 0; got < total; got = Math.min(total, got + Math.round(rand(40, 85)))) {
+    const left = Math.max(1, Math.round((total - got) / 70))
+    setCheck("model", "running", `${Math.round(got / total * 100)}%`, "首次使用，正在下载转写模型")
+    $("modelMeter").style.width = (got / total * 100) + "%"
+    $("modelInfo").textContent = `${got} / ${total} MB · 约 ${left} 秒`
+    await sleep(220)
+  }
+  $("modelMeter").style.width = "100%"
+  DB.modelReady = true; save(); modelDownloading = false
+  checkModel()
+}
+
+// 网络与余额：余额不够 1 分钟不能开始；不够 30 分钟提醒但不拦
+async function checkNetwork(id) {
+  setCheck("network", "running", "检测中", "检查服务连接和账户余额")
+  $("networkKv").innerHTML = ""
+  await sleep(500); if (id !== checkRun) return
+  const mins = Math.floor((balance() + 1e-6) / PRICE), ms = Math.round(rand(48, 96))
+  $("networkKv").innerHTML = `<span>服务延迟</span><b>${ms} ms</b><span>账户余额</span><b>${money(balance())}</b><span>可面试</span><b>约 ${mins} 分钟</b>`
+  if (mins < 1) return setCheck("network", "fail", "余额不足", "余额不够 1 分钟，请联系管理员充值", { label:"联系管理员", run:openRecharge })
+  if (mins < 30) return setCheck("network", "warn", "余额偏低", "一场面试通常 30–60 分钟，建议先联系管理员充值", { label:"联系管理员", run:openRecharge })
+  setCheck("network", "ok", "正常", "服务连接正常")
+}
+function simulateLevel(id, ms) {
+  return new Promise(r => { const end = Date.now() + ms, h = setInterval(() => {
+    if (Date.now() > end) { clearInterval(h); $(id).style.width = 0; r() } else $(id).style.width = rand(25, 90) + "%"
+  }, 80) })
+}
+function beginInterview() {
+  if (!resumeText()) return goStep("resume")
+  saveProfile(); draftRole = $("interviewRole").value.trim(); roleEdited = false
+  reset(); show("live"); run()
+}
+
+// ---------- 记录详情 ----------
+function renderRecord(id) {
+  const r = DB.records.find(x => x.id === id)
+  if (!r) return
+  $("recTitle").textContent = r.role
+  $("recTime").textContent = new Date(r.at).toLocaleString("zh-CN", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })
+  $("recDur").textContent = dur(r.seconds); $("recCost").textContent = money(r.cost)
+  const box = $("recTurns"); box.innerHTML = ""
+  if (!r.turns?.length) box.append(el("div", "faint", "这场面试没有转写内容"))
+  r.turns?.forEach(t => {
+    const row = el("div", "turn " + t.who)
+    if (t.who !== "shot") row.append(el("div", "who", t.who === "hr" ? "面试官" : "我"))
+    row.append(el("div", "say", t.text)); box.append(row)
+  })
+  $("recDelete").onclick = async () => {
+    if (!(await confirmBox("删除这场面试记录？", "转写内容将从这台电脑上永久删除。", "删除"))) return
+    DB.records = DB.records.filter(x => x.id !== id); save(); toast("已删除")
+    show("home")
+  }
+}
+
+// ---------- 用户 / 充值 ----------
+function renderUser() {
+  $("userName").textContent = DB.session; $("userId").textContent = DB.session
+  $("userAvatar").textContent = (DB.session || "?").slice(0, 1).toUpperCase(); renderBalance()
+}
+$("userRecharge").onclick = openRecharge
+// 客户端不能充值：余额由系统管理员在后台增加，这里只提示联系管理员并提供刷新
+function openRecharge() {
+  if (!me()) return
+  modal(m => {
+    m.append(el("h3", null, "充值请联系系统管理员"))
+    m.append(el("div", "muted", `余额由系统管理员充值，按面试时长每分钟扣 ${money(PRICE)}。请把下面的账号发给管理员，充值完成后点“刷新余额”。`))
+    const box = el("div", "topup-box")
+    const id = el("div"); id.append(el("span", "faint", "账号"), el("b", null, DB.session))
+    const bal = el("div"); bal.append(el("span", "faint", "当前余额"), el("b", null, money(balance())))
+    const copy = el("button", "btn sm", "复制账号")
+    copy.onclick = () => navigator.clipboard?.writeText(DB.session).then(() => toast("账号已复制"), () => toast("复制失败，请手动记下账号"))
+    box.append(id, bal, copy); m.append(box)
+    if (S.paused) m.append(el("div", "faint", "面试已暂停，余额补足后可以继续；也可以先结束面试，已进行的内容会保存。"))
+    const a = el("div", "actions")
+    if (S.paused) {
+      const end = el("button", "btn danger", "结束面试")
+      end.onclick = () => { closeModal(); finishInterview() }
+      a.append(end)
+    }
+    const c = el("button", "btn", "关闭"), ok = el("button", "btn primary", "刷新余额")
+    c.onclick = closeModal
+    ok.onclick = async () => {
+      ok.disabled = true; ok.textContent = "刷新中…"
+      await sleep(500)
+      // 原型：重新读取本地数据，模拟向服务端查询最新余额
+      const latest = load().accounts[DB.session]?.balance
+      if (latest != null) me().balance = latest
+      ok.disabled = false; ok.textContent = "刷新余额"
+      renderBalance(); bal.querySelector("b").textContent = money(balance())
+      if (balance() < PRICE) return toast("余额仍不足，请联系管理员确认是否已充值")
+      closeModal(); toast(`余额已更新：${money(balance())}`)
+      if (S.paused) resume()
+      if (view.page === "home") checkNetwork(checkRun)
+    }
+    a.append(c, ok); m.append(a)
+  })
+}
+
+// ---------- 设置 ----------
+function renderSettings() {
+  $("setLength").value = DB.settings.length
+  $("setFont").value = DB.settings.font; applySettings()
+}
+function applySettings() {
+  document.querySelectorAll(".acard:not(.old) .lead-text").forEach(n => n.style.fontSize = DB.settings.font + "px")
+  $("fontValue").textContent = DB.settings.font + " px"
+}
+function updateSetting(key, value) { DB.settings[key] = value; save(); applySettings(); toast("已保存") }
+$("setLength").onchange = e => updateSetting("length", e.target.value)
+$("setFont").oninput = e => { DB.settings.font = Number(e.target.value); applySettings() }
+$("setFont").onchange = () => save()
+// 设置页的简历同样自动保存；清空不会覆盖已保存的内容
+autosave($("resume"), $("resumeSaved"))
+$("resume").addEventListener("blur", () => { if (!$("resume").value.trim() && DB.profile?.resume) { $("resume").value = DB.profile.resume; toast("简历不能为空，已恢复") } })
+
+// ---------- 面试中（模拟） ----------
+const PREP = [
+  { lead:"我是一名有 5 年经验的后端工程师，主要做高并发交易系统，最近负责订单中台的稳定性和性能优化。", points:["主导订单服务从单体拆分为微服务", "把下单接口 P99 从 480ms 优化到 120ms", "熟悉 Go、Redis、Kafka，和岗位要求匹配"] },
+  { lead:"最有挑战的是双十一前的订单库拆分，要在不停服的前提下完成数据迁移。", points:["采用双写加对账，分三批灰度切流", "迁移期间零数据丢失", "复盘后沉淀了一套通用迁移工具"] },
+  { lead:"热点 key 用互斥锁重建缓存，同时设置逻辑过期，避免大量请求同时打到数据库。", points:["重建时用 SETNX 加锁，其余请求先返回旧值", "大促前把热点商品提前预热进缓存", "配合限流保护数据库"] },
+]
+const SCRIPT = [
+  { who:"hr", text:"你好，欢迎参加今天的面试。我们先简单做个自我介绍吧。", prep:0 },
+  { who:"me", text:"好的，面试官您好。我叫李明，目前在一家电商公司做后端开发，已经五年了。" },
+  { who:"hr", text:"你简历里提到订单系统用了 Redis。那如果碰到缓存击穿，你们具体是怎么处理的？", prep:2 },
+  { who:"me", text:"我们主要是对热点 key 加互斥锁，同时在大促前会做缓存预热。" },
+  { who:"hr", text:"如果让你设计一个订单号生成服务，要求全局唯一、趋势递增，你会怎么做？",
+    ans:{ lead:"我会用类雪花算法：时间戳 + 机器号 + 序列号，本地生成，不依赖数据库，天然趋势递增。", points:["64 位：41 位时间戳、10 位机器 ID、12 位序列号", "机器 ID 在服务启动时分配", "处理时钟回拨，避免重复 ID"] } },
+  { who:"hr", text:"好的，今天差不多了。最后你有什么想问我的吗？",
+    ans:{ lead:"想了解一下，这个岗位入职后前三个月最需要解决的问题是什么？", points:["团队目前的系统规模和技术栈", "这个岗位的考核方式", "团队的协作和发布节奏"] } },
+]
+const S = { runId:0, playing:false, paused:false, startAt:0, pausedAt:0, pausedTotal:0, billed:0, timer:null, queue:[], busy:false }
+const alive = id => id === S.runId
+const isActive = () => S.playing || S.paused
+function reset() {
+  stop(); S.billed = 0
+  $("transcript").innerHTML = ""; $("transcript").append(el("div", "empty", "等待面试官说话…"))
+  $("answerFeed").querySelectorAll(".acard").forEach(n => n.remove()); $("answerHint").hidden = false
+  $("shotBtn").disabled = true; setAuto("off", "未开始")
+  $("clock").textContent = "00:00"; $("dot").classList.remove("on")
+}
+function stop() { S.runId++; S.playing = false; S.busy = false; S.paused = false; S.queue = []; clearInterval(S.timer); S.timer = null }
+// 底部状态：聆听中 / 正在回答 / 已暂停
+function setAuto(mode, text) {
+  const a = $("autoState"); a.classList.toggle("busy", mode === "busy"); a.classList.toggle("off", mode === "off")
+  a.lastChild.textContent = text
+}
+const idleText = () => S.queue.length ? `还有 ${S.queue.length} 个待回答` : "正在聆听，问题结束后自动回答"
+function chargeMinute() {
+  if (balance() + 1e-6 < PRICE) return false
+  me().balance = Math.round((balance() - PRICE) * 100) / 100; save(); renderBalance(); return true
+}
+function elapsedSeconds() { return S.startAt ? Math.max(1, Math.round((Date.now() - S.startAt - S.pausedTotal) / 1000)) : 0 }
+function startTimer() {
+  clearInterval(S.timer); const id = S.runId
+  S.timer = setInterval(() => {
+    if (id !== S.runId) return clearInterval(S.timer)
+    const sec = Math.floor((Date.now() - S.startAt - S.pausedTotal) / 1000)
+    const text = `${String(sec / 60 | 0).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`
+    $("clock").textContent = text
+    const at = $("activeTime"); if (at) at.textContent = text
+    // 按开始后的每一分钟预扣费
+    while (S.billed < Math.floor(sec / 60) + 1) { if (!chargeMinute()) { pause(); return } S.billed++ }
+  }, 500)
+}
+async function run() {
+  if (!chargeMinute()) { openRecharge(); return }
+  const id = ++S.runId
+  S.playing = true; S.paused = false; S.startAt = Date.now(); S.pausedTotal = 0; S.billed = 1
+  $("dot").classList.add("on"); $("state").textContent = roleName(); renderSide()
+  $("shotBtn").disabled = false; setAuto("on", idleText())
+  startTimer()
+  for (const turn of SCRIPT) {
+    await sleep(rand(900, 1500)); if (!alive(id)) return
+    await speak(turn, id); if (!alive(id)) return
+    if (turn.who === "hr") enqueue({ kind:"voice", turn })
+    // 模拟：自己回答时面试官会等一会儿，不会一个接一个地问
+    else await sleep(rand(1500, 2500))
+  }
+}
+async function speak(turn, id) {
+  $("transcript").querySelector(".empty")?.remove()
+  const row = el("div", `turn ${turn.who}`), say = el("div", "say")
+  row.append(el("div", "who", turn.who === "hr" ? "面试官" : "我"), say); $("transcript").append(row)
+  for (const ch of turn.text) {
+    if (!alive(id)) return
+    while (S.paused && alive(id)) await sleep(200)
+    say.textContent += ch; $("transcript").scrollTop = 1e9; await sleep(rand(45, 80))
+  }
+}
+// ---------- 自动回答 ----------
+// 问题结束、截图完成都放进队列，按顺序逐个生成；新卡片插在最上面，旧卡片变淡
+function enqueue(job) {
+  S.queue.push(job)
+  if (!S.busy) drain(); else setAuto("busy", `正在回答 · 还有 ${S.queue.length} 个待回答`)
+}
+async function drain() {
+  const id = S.runId
+  while (S.queue.length && alive(id)) {
+    while (S.paused && alive(id)) await sleep(200)
+    if (!alive(id)) return
+    const job = S.queue.shift(); S.busy = true
+    setAuto("busy", S.queue.length ? `正在回答 · 还有 ${S.queue.length} 个待回答` : "正在回答…")
+    if (job.kind === "voice") await answerVoice(job.turn, id)
+    else await answerShot(job.shot, id)
+    S.busy = false
+  }
+  if (alive(id)) setAuto(S.paused ? "off" : "on", S.paused ? "已暂停" : idleText())
+}
+// 新建一张回答卡片，放在最上面
+function newCard(tag, text, isShot) {
+  $("answerHint").hidden = true
+  // 旧卡片变淡、字号变小（去掉行内字号，让 .old 的样式生效）
+  $("answerFeed").querySelectorAll(".acard").forEach(c => { c.classList.add("old"); c.querySelector(".lead-text").style.fontSize = "" })
+  const c = el("div", "acard" + (isShot ? " shotcard" : ""))
+  const q = el("div", "qline"); q.append(el("span", "qtag", tag), el("span", "qtext", text))
+  const lead = el("div", "lead-text"); lead.style.fontSize = DB.settings.font + "px"
+  lead.innerHTML = `<span class="thinking"><span class="spin"></span>${isShot ? "正在识别截图…" : "正在生成…"}</span>`
+  c.append(q, lead)
+  $("answerFeed").querySelector(".answer-hint").after(c); $("answerFeed").scrollTop = 0
+  return { c, lead }
+}
+async function typeInto(node, text, ms, id) { for (const ch of text) { if (!alive(id)) return false; while (S.paused && alive(id)) await sleep(200); node.textContent += ch; await sleep(ms) } return true }
+async function answerVoice(turn, id) {
+  const data = turn.prep != null ? PREP[turn.prep] : turn.ans
+  const { c, lead } = newCard("面试官", turn.text, false)
+  // 命中预备题几乎秒出；否则等模型首字
+  await sleep(turn.prep != null ? 300 : rand(900, 1500)); if (!alive(id)) return
+  lead.textContent = ""
+  if (!(await typeInto(lead, data.lead, 18, id))) return
+  const ul = el("ul"); c.append(ul)
+  for (const p of data.points.slice(0, DB.settings.length === "brief" ? 2 : 3)) { const li = el("li"); ul.append(li); if (!(await typeInto(li, p, 13, id))) return }
+}
+// ---------- 截图回答 ----------
+// 屏幕上出现题目（编程题、共享的文档）时，一键截图，直接给出回答，不需要先等面试官说完
+// 原型用示例题目模拟截图内容；真实客户端截取当前屏幕，发给支持图片的模型
+const SHOTS = [
+  { title:"LeetCode 146. LRU 缓存", screen:[["t","LRU 缓存"],["","实现 LRUCache 类：get(key) 和 put(key, value)，"],["","要求两个操作的平均时间复杂度为 O(1)。"],["k","class LRUCache {"],["","  public LRUCache(int capacity) { }"]],
+    lead:"用哈希表加双向链表：哈希表负责 O(1) 查找，链表维护访问顺序，最近使用的放表头，满了从表尾淘汰。",
+    code:`type LRUCache struct {
+    cap   int
+    items map[int]*list.Element
+    order *list.List          // 表头 = 最近使用
+}
+func (c *LRUCache) Get(key int) int {
+    if e, ok := c.items[key]; ok {
+        c.order.MoveToFront(e)
+        return e.Value.(*entry).val
+    }
+    return -1
+}
+func (c *LRUCache) Put(key, val int) {
+    if e, ok := c.items[key]; ok {
+        e.Value.(*entry).val = val
+        c.order.MoveToFront(e); return
+    }
+    if c.order.Len() == c.cap {
+        last := c.order.Back()
+        delete(c.items, last.Value.(*entry).key)
+        c.order.Remove(last)
+    }
+    c.items[key] = c.order.PushFront(&entry{key, val})
+}`,
+    points:["get、put 都是 O(1)，空间 O(capacity)", "面试官常追问：并发下怎么办？加互斥锁，或按 key 分段加锁", "Redis 的近似 LRU 是随机采样淘汰，可以顺带提一下"] },
+  { title:"系统设计：短链接服务", screen:[["t","设计一个短链接服务"],["","· 每天新增 1 亿条短链"],["","· 读写比约 100 : 1"],["","· 短链 7 位，支持自定义"],["s","请说明存储、生成算法和缓存方案"]],
+    lead:"核心是发号器生成唯一 ID 再转 62 进制；读多写少，用缓存扛读，数据库按短链分库分表。",
+    code:"",
+    points:["生成：号段模式发号，ID 转 62 进制，7 位可表示约 3.5 万亿个", "读：Redis 缓存热点短链，302 跳转便于统计点击", "写：按短链哈希分库分表，自定义短链先查重再写入", "估算：每天 1 亿条，5 年约 1800 亿条，每条约 500 字节，共约 90 TB"] },
+]
+let shotIdx = 0
+function screenshotAnswer() {
+  if (!isActive() || S.paused) return
+  const shot = SHOTS[shotIdx++ % SHOTS.length]
+  const f = $("flash"); f.classList.remove("on"); void f.offsetWidth; f.classList.add("on")
+  const off = () => f.classList.remove("on"); f.addEventListener("animationend", off, { once:true }); setTimeout(off, 400)
+  const mark = el("div", "turn shot"); mark.append(el("div", "say", `📷 已截图：${shot.title}`))
+  $("transcript").querySelector(".empty")?.remove(); $("transcript").append(mark); $("transcript").scrollTop = 1e9
+  // 截图优先：插到队列最前面，当前这条答完就回答截图
+  S.queue.unshift({ kind:"shot", shot })
+  if (!S.busy) drain(); else { setAuto("busy", `正在回答 · 截图排在下一个`); toast("已截图，当前回答结束后立即回答") }
+}
+async function answerShot(shot, id) {
+  const { c, lead } = newCard("截图", shot.title, true)
+  const thumb = el("div", "shot-thumb"); shot.screen.forEach(([k, t]) => thumb.append(el("div", k, t))); c.insertBefore(thumb, lead)
+  await sleep(rand(1400, 2200)); if (!alive(id)) return
+  lead.textContent = ""
+  if (!(await typeInto(lead, shot.lead, 16, id))) return
+  if (shot.code) {
+    const pre = el("pre", "code"); c.append(pre)
+    for (const line of shot.code.split("\n")) { if (!alive(id)) return; while (S.paused && alive(id)) await sleep(200); pre.textContent += line + "\n"; await sleep(40) }
+  }
+  const ul = el("ul"); c.append(ul)
+  for (const p of shot.points.slice(0, DB.settings.length === "brief" ? 2 : 4)) { const li = el("li"); ul.append(li); if (!(await typeInto(li, p, 12, id))) return }
+}
+$("shotBtn").onclick = screenshotAnswer
+
+function pause() {
+  if (S.paused) return
+  S.paused = true; S.pausedAt = Date.now(); clearInterval(S.timer)
+  $("state").textContent = "余额不足，已暂停"; $("shotBtn").disabled = true; setAuto("off", "已暂停，补足余额后继续")
+  renderSide(); openRecharge()
+}
+function resume() {
+  if (!S.paused) return
+  S.pausedTotal += Date.now() - S.pausedAt; S.paused = false; $("state").textContent = roleName()
+  startTimer(); renderSide(); $("shotBtn").disabled = false
+  setAuto(S.busy ? "busy" : "on", S.busy ? "正在回答…" : idleText())
+}
+document.addEventListener("keydown", e => {
+  if ($("app").hidden || $("liveView").hidden || !$("overlay").hidden) return
+  if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey) && e.shiftKey) { e.preventDefault(); screenshotAnswer() }
+})
+$("compactBtn").onclick = () => { const on = document.body.classList.toggle("compact"); $("compactBtn").textContent = on ? "完整" : "小窗" }
+$("endBtn").onclick = async () => {
+  if (!(await confirmBox("结束面试？", `已进行 ${$("clock").textContent}，共扣费 ${money(S.billed * PRICE)}。结束后停止计费。`, "结束面试"))) return
+  finishInterview()
+}
+function finishInterview() {
+  // 暂停期间不计时，时长按暂停那一刻算
+  if (S.paused) { S.pausedTotal += Date.now() - S.pausedAt; S.pausedAt = Date.now() }
+  const seconds = elapsedSeconds(), cost = Math.round(S.billed * PRICE * 100) / 100
+  const turns = [...$("transcript").querySelectorAll(".turn")].map(n => ({ who:n.classList.contains("hr") ? "hr" : n.classList.contains("shot") ? "shot" : "me", text:n.querySelector(".say").textContent }))
+  const role = roleName()
+  stop(); $("dot").classList.remove("on"); $("shotBtn").disabled = true
+  toast(`面试已结束 · ${dur(seconds)} · ${money(cost)}`)
+  // 每场面试结束都保存记录；不想保留可以在记录详情里删除
+  const rec = { id:"r" + Date.now(), at:Date.now(), role, seconds, cost, turns }
+  DB.records.unshift(rec); DB.records = DB.records.slice(0, 100); save()
+  show("record", rec.id)
+}
+
+// 打开应用先登录；已登录过则直接进入
+if (me()) enter(); else $("username").focus()
+</script>
+</body>
+</html>
