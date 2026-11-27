@@ -10,7 +10,7 @@ Accounts are issued by an administrator; usage is billed per interview minute.
 |---|---|---|
 | `apps/desktop` | Electron client (TypeScript, React) | Imported from Meetingly, not yet adapted |
 | `services/relay` | Model gateway: holds provider keys, streams answers | Imported from Meetingly, not yet adapted |
-| `services/api` | Accounts, login, balance, per-minute billing | To be written |
+| `services/api` | Accounts, login, balance, per-minute billing (MySQL) | Core done, see `docs/api.md` |
 | `apps/admin` | Admin console: issue accounts, top up balances | To be written |
 | `prototype` | Clickable HTML prototype of the client | Reference for the UI |
 | `docs/upstream` | Meetingly's original README and images | Reference only |

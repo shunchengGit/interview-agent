@@ -1,0 +1,104 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify"
+import type { Db } from "./db.js"
+import type { Config } from "./config.js"
+import { ApiError, endInterview, entitlement, heartbeat, pauseInterview, resumeInterview, startInterview } from "./interviews.js"
+import { createUser, deviceActive, login, logout, me, refresh, topUp } from "./accounts.js"
+import { PRICE_FEN_PER_MIN } from "./billing.js"
+import { secretEquals, verifyAccess } from "./tokens.js"
+
+declare module "fastify" {
+  interface FastifyRequest { auth?: { userId: number; deviceId: number } }
+}
+
+const bearer = (req: FastifyRequest) => {
+  const h = req.headers.authorization ?? ""
+  return h.startsWith("Bearer ") ? h.slice(7).trim() : ""
+}
+
+export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToken" | "adminToken">): FastifyInstance {
+  // trustProxy: behind nginx, req.ip is the client's address (needed for per-IP login limits).
+  const app = Fastify({ logger: false, trustProxy: true, bodyLimit: 64 * 1024 })
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof ApiError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } })
+    if ((err as { validation?: unknown }).validation) return reply.status(400).send({ error: { code: "bad_request", message: "请求格式错误" } })
+    // Never leak internals; log server-side only.
+    console.error("[api]", err)
+    return reply.status(500).send({ error: { code: "internal", message: "服务暂时不可用" } })
+  })
+
+  /** Client routes: a valid access token whose device is still signed in. */
+  async function requireUser(req: FastifyRequest, reply: FastifyReply) {
+    const claims = verifyAccess(bearer(req), cfg.tokenSecret)
+    if (!claims || !(await deviceActive(db, claims.sub, claims.dev))) {
+      return reply.status(401).send({ error: { code: "unauthorized", message: "登录已过期，请重新登录" } })
+    }
+    req.auth = { userId: claims.sub, deviceId: claims.dev }
+  }
+  const requireSecret = (secret: string, header: string) => async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!secretEquals(req.headers[header] as string | undefined, secret)) return reply.status(401).send({ error: { code: "unauthorized", message: "unauthorized" } })
+  }
+
+  const idParam = { type: "object", required: ["id"], properties: { id: { type: "integer", minimum: 1 } } } as const
+  const uid = (req: FastifyRequest) => req.auth!.userId
+
+  app.get("/health", async () => ({ ok: true }))
+
+  // ------------------------------------------------------------ client: auth
+  app.post("/v1/auth/login", {
+    schema: { body: { type: "object", required: ["username", "password"], additionalProperties: false,
+      properties: { username: { type: "string", minLength: 1, maxLength: 32 }, password: { type: "string", minLength: 1, maxLength: 128 }, device: { type: "string", maxLength: 64 } } } }
+  }, async (req) => {
+    const b = req.body as { username: string; password: string; device?: string }
+    return login(db, cfg.tokenSecret, b.username.trim(), b.password, req.ip, b.device ?? "")
+  })
+
+  app.post("/v1/auth/refresh", {
+    schema: { body: { type: "object", required: ["refreshToken"], additionalProperties: false, properties: { refreshToken: { type: "string", minLength: 20, maxLength: 128 } } } }
+  }, async (req) => refresh(db, cfg.tokenSecret, (req.body as { refreshToken: string }).refreshToken))
+
+  app.post("/v1/auth/logout", { preHandler: requireUser }, async (req) => {
+    await logout(db, uid(req), req.auth!.deviceId)
+    return { ok: true }
+  })
+
+  app.get("/v1/me", { preHandler: requireUser }, async (req) => {
+    const m = await me(db, uid(req))
+    return { ...m, priceFenPerMinute: PRICE_FEN_PER_MIN, minutesLeft: Math.floor(m.balanceFen / PRICE_FEN_PER_MIN) }
+  })
+
+  // ------------------------------------------------------------ client: interviews
+  app.post("/v1/interviews", { preHandler: requireUser }, async (req, reply) => reply.status(201).send(await startInterview(db, uid(req), req.auth!.deviceId)))
+  app.post("/v1/interviews/:id/heartbeat", { preHandler: requireUser, schema: { params: idParam } }, async (req) => heartbeat(db, uid(req), (req.params as { id: number }).id))
+  app.post("/v1/interviews/:id/pause", { preHandler: requireUser, schema: { params: idParam } }, async (req) => pauseInterview(db, uid(req), (req.params as { id: number }).id))
+  app.post("/v1/interviews/:id/resume", { preHandler: requireUser, schema: { params: idParam } }, async (req) => resumeInterview(db, uid(req), (req.params as { id: number }).id))
+  app.post("/v1/interviews/:id/end", { preHandler: requireUser, schema: { params: idParam } }, async (req) => endInterview(db, uid(req), (req.params as { id: number }).id))
+
+  // ------------------------------------------------------------ relay (internal network only)
+  app.get("/internal/entitlement", { preHandler: requireSecret(cfg.internalToken, "x-internal-token") }, async (req, reply) => {
+    const claims = verifyAccess(bearer(req), cfg.tokenSecret)
+    if (!claims || !(await deviceActive(db, claims.sub, claims.dev))) return reply.status(401).send({ error: { code: "unauthorized", message: "unauthorized" } })
+    return { userId: claims.sub, ...(await entitlement(db, claims.sub)) }
+  })
+
+  // ------------------------------------------------------------ admin (temporary shared secret; replace with real admin auth + 2FA)
+  const admin = requireSecret(cfg.adminToken, "x-admin-token")
+  app.post("/admin/users", {
+    preHandler: admin,
+    schema: { body: { type: "object", required: ["username", "password"], additionalProperties: false,
+      properties: { username: { type: "string" }, password: { type: "string", maxLength: 128 } } } }
+  }, async (req, reply) => {
+    const b = req.body as { username: string; password: string }
+    return reply.status(201).send({ id: await createUser(db, b.username.trim(), b.password, "admin") })
+  })
+  app.post("/admin/users/:id/topups", {
+    preHandler: admin,
+    schema: { params: idParam, body: { type: "object", required: ["amountFen", "idempotencyKey"], additionalProperties: false,
+      properties: { amountFen: { type: "integer" }, idempotencyKey: { type: "string" }, note: { type: "string", maxLength: 255 } } } }
+  }, async (req) => {
+    const b = req.body as { amountFen: number; idempotencyKey: string; note?: string }
+    return topUp(db, (req.params as { id: number }).id, b.amountFen, b.idempotencyKey, "admin", b.note ?? "")
+  })
+
+  return app
+}
