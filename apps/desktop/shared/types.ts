@@ -1,7 +1,8 @@
 // Types shared by the Electron main process and the renderer.
 
 /** The toolbar and the attached panel (answers, live transcript, settings). The rest is on the web dashboard. */
-export type WindowKind = "main" | "chat"
+/** "app" is interview-agent's main window; "main" (toolbar) and "chat" (panel) are Meetingly's, kept for its smoke tests. */
+export type WindowKind = "main" | "chat" | "app"
 
 /** Tabs of the attached panel (window kind "chat"). */
 export type PanelTab = "answers" | "transcript" | "settings"
@@ -452,6 +453,8 @@ export interface Meeting {
   summary?: MeetingSummary
   /** Recorded with "Keep meetings on this computer": never sent anywhere, not even after the setting is turned off. */
   localOnly?: boolean
+  /** What the interview cost, as the server billed it. */
+  billing?: { billedMinutes: number; costFen: number; endReason: string | null }
   createdAt: number
   updatedAt: number
 }

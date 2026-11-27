@@ -3,6 +3,7 @@ import { APP_TOKEN, relayHttpUrl } from "../../shared/relay"
 import { getLanguage, type LanguageCode, type OwnKey } from "../../shared/types"
 import { describeOwnKeyError, PLAIN_BOX, reasoningFor, type SecretBox } from "./ownKey"
 import { relayIdentity } from "./relayAuth"
+import { RELAY_TASK_HEADER } from "../../../../packages/contract/src/index"
 import type { SettingsStore } from "./settings"
 import { t } from "../../shared/i18n"
 
@@ -44,7 +45,9 @@ export class Llm {
   constructor(
     private readonly settings: Pick<SettingsStore, "get" | "deviceId" | "appVersion">,
     relayUrl = process.env.IGPT_RELAY_URL || undefined,
-    private readonly box: SecretBox = PLAIN_BOX
+    private readonly box: SecretBox = PLAIN_BOX,
+    /** The signed-in user's access token. When given, it replaces the shared app token on every relay request. */
+    private readonly accessToken?: () => Promise<string>
   ) {
     this.relay = new OpenAI({
       apiKey: APP_TOKEN,
@@ -54,14 +57,20 @@ export class Llm {
     })
   }
 
+  /** Per-request auth for the relay: the user's access token (refreshed when near expiry) and the task. */
+  private async relayHeaders(task: LlmTask): Promise<Record<string, string>> {
+    if (!this.accessToken) return { ...relayIdentity(this.settings), "X-Meetingly-Task": task }
+    return { Authorization: `Bearer ${await this.accessToken()}`, [RELAY_TASK_HEADER]: task }
+  }
+
   languageInstruction(code?: LanguageCode): string {
     return getLanguage(code ?? this.settings.get().outputLanguage).instruction
   }
 
   /** Read per request: the own key can be set or removed at any time. */
-  private route(task: LlmTask): Route {
+  private async route(task: LlmTask): Promise<Route> {
     const own = this.settings.get().ownKey
-    if (!own) return { client: this.relay, model: RELAY_MODEL, headers: { ...relayIdentity(this.settings), "X-Meetingly-Task": task }, own: null }
+    if (!own) return { client: this.relay, model: RELAY_MODEL, headers: await this.relayHeaders(task), own: null }
     const key = own.key ? this.box.decrypt(own.key) : ""
     const signature = `${own.baseUrl}
 ${key}`
@@ -73,7 +82,7 @@ ${key}`
 
   /** Chat completion; streams through `onChunk` when provided. */
   async chat(messages: LlmMessage[], onChunk?: (delta: string) => void, task: LlmTask = "answer"): Promise<LlmResult> {
-    const route = this.route(task)
+    const route = await this.route(task)
     const params = { model: route.model, messages, ...(route.own ? reasoningFor(route.model) : {}) }
     try {
       if (!onChunk) {
@@ -102,7 +111,7 @@ ${key}`
 
   /** Describe a JPEG screenshot. */
   async vision(base64Jpeg: string, prompt: string, system?: string): Promise<LlmResult> {
-    const route = this.route("vision")
+    const route = await this.route("vision")
     try {
       const res = await route.client.chat.completions.create(
         {

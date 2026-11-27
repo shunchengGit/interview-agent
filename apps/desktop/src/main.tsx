@@ -7,15 +7,17 @@ import { setLocale } from "@shared/i18n"
 import { useSettings } from "@/lib/hooks"
 import { MainWindow } from "./windows/MainWindow"
 import { PanelWindow } from "./windows/PanelWindow"
+import { AppWindow } from "./app/AppWindow"
 
 const WINDOWS: Record<WindowKind, React.FC> = {
   main: MainWindow,
-  chat: PanelWindow
+  chat: PanelWindow,
+  app: AppWindow
 }
 
 function currentKind(): WindowKind {
   const kind = window.location.hash.replace(/^#\/?/, "") as WindowKind
-  return kind in WINDOWS ? kind : "main"
+  return kind in WINDOWS ? kind : "app"
 }
 
 const kind = currentKind()

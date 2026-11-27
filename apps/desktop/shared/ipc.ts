@@ -2,6 +2,8 @@
 // The preload only forwards channels listed here; the renderer gets full typing.
 
 import type { CloudState } from "./cloud"
+import type { AccountState, BillingState } from "./account"
+import type { InterviewSetup, InterviewView } from "./interview"
 import type {
   ChatChunk,
   ChatMessage,
@@ -23,6 +25,24 @@ import type {
 
 /** Renderer -> main request/response. */
 export interface InvokeMap {
+  // ---- interview-agent: account, interview, history, device check (the "app" window)
+  "account:state": () => AccountState
+  "account:login": (input: { username: string; password: string }) => AccountState
+  "account:logout": () => AccountState
+  /** Re-read the balance from the server (after the admin tops up). */
+  "account:refresh": () => AccountState
+  "interview:state": () => InterviewView
+  /** Start billing, then recording and hands-free answers. Rejects with a user-facing message. */
+  "interview:start": (setup: InterviewSetup) => InterviewView
+  /** Stop billing and recording; returns the saved meeting (null when nothing was heard). */
+  "interview:end": () => Meeting | null
+  "meetings:list": () => Meeting[]
+  "meetings:delete": (id: string) => boolean
+  /** Service reachability for the device check: latency in ms, or an error message. */
+  "health:check": () => { ok: boolean; latencyMs: number | null; error: string | null }
+  /** Shrink to a small always-on-top answer window during an interview, or back. */
+  "app:compact": (on: boolean) => void
+
   "settings:get": () => SettingsView
   "settings:update": (patch: Partial<Settings>) => SettingsView
 
@@ -100,6 +120,10 @@ export interface InvokeMap {
 
 /** Main -> renderer push events. */
 export interface EventMap {
+  "account:state": AccountState
+  "interview:state": InterviewView
+  "billing:state": BillingState
+
   "session:state": SessionState
   "session:transcript": TranscriptEvent
   "session:utterance": Utterance
@@ -123,6 +147,17 @@ export type InvokeChannel = keyof InvokeMap
 export type EventChannel = keyof EventMap
 
 export const INVOKE_CHANNELS: InvokeChannel[] = [
+  "account:state",
+  "account:login",
+  "account:logout",
+  "account:refresh",
+  "interview:state",
+  "interview:start",
+  "interview:end",
+  "meetings:list",
+  "meetings:delete",
+  "health:check",
+  "app:compact",
   "settings:get",
   "settings:update",
   "windows:state",
@@ -172,6 +207,9 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
 ]
 
 export const EVENT_CHANNELS: EventChannel[] = [
+  "account:state",
+  "interview:state",
+  "billing:state",
   "session:state",
   "session:transcript",
   "session:utterance",

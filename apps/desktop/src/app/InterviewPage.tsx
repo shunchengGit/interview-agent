@@ -1,0 +1,195 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+import type { ChatMessage } from "@shared/types"
+import type { InterviewView } from "@shared/interview"
+import { api } from "@/lib/api"
+import { useAudioCapture, useLiveTranscript } from "@/lib/capture"
+import { useEvent, useSettings } from "@/lib/hooks"
+import { renderMarkdown } from "@/lib/markdown"
+import { cn } from "@/lib/utils"
+import { errorText, useLiveElapsed } from "./hooks"
+import { Button, clock, Modal, money } from "./ui"
+
+/**
+ * The interview in progress: live transcript on the left, answers on the right, newest first.
+ * Answers are automatic (the model decides what is a question); the screenshot button answers what is on screen.
+ *
+ * Audio capture runs here: in Meetingly it lived in the panel window, which the app window replaces.
+ */
+
+interface Card { id: string; kind: "voice" | "shot" | "error"; question: string; text: string; streaming: boolean }
+
+export function InterviewPage({ view, compact, onCompact, onEnded }: {
+  view: InterviewView
+  compact: boolean
+  onCompact: (on: boolean) => void
+  onEnded: (meetingId: string | null) => void
+}) {
+  const [settings] = useSettings()
+  const elapsed = useLiveElapsed(view.billing.status, view.billing.elapsedSeconds)
+  const { error: captureError } = useAudioCapture(view.session)
+  const { lines, interim } = useLiveTranscript(view.session)
+  const [cards, setCards] = useState<Card[]>([])
+  const [busy, setBusy] = useState(false)
+  const [confirmEnd, setConfirmEnd] = useState(false)
+  const [ending, setEnding] = useState(false)
+  const [shotError, setShotError] = useState<string | null>(null)
+  const pendingQuestion = useRef<string | null>(null)
+  const transcriptEnd = useRef<HTMLDivElement>(null)
+
+  // Build answer cards from the chat stream. An auto answer arrives as: user/auto (what was heard),
+  // then chunks, then assistant/auto. A screenshot arrives as assistant/screenshot.
+  useEffect(() => {
+    void api.invoke("chat:history").then((h) => setCards(fromHistory(h)))
+  }, [])
+  useEvent("chat:message", (m) => {
+    if (m.role === "user" && m.kind === "auto") { pendingQuestion.current = m.text; return }
+    if (m.role !== "assistant") return
+    setCards((cur) => {
+      const kind = m.kind === "screenshot" ? "shot" : m.kind === "error" ? "error" : "voice"
+      const question = kind === "shot" ? "截图" : pendingQuestion.current ?? ""
+      const existing = cur.find((c) => c.id === m.id)
+      const done: Card = { id: m.id, kind, question, text: m.text, streaming: false }
+      return existing ? cur.map((c) => (c.id === m.id ? { ...done, question: c.question || question } : c)) : [done, ...cur]
+    })
+    if (m.kind !== "screenshot") pendingQuestion.current = null
+  })
+  useEvent("chat:chunk", (c) => {
+    setCards((cur) => {
+      const existing = cur.find((x) => x.id === c.id)
+      if (existing) return cur.map((x) => (x.id === c.id ? { ...x, text: x.text + c.text } : x))
+      return [{ id: c.id, kind: "voice", question: pendingQuestion.current ?? "", text: c.text, streaming: true }, ...cur]
+    })
+  })
+  useEvent("chat:busy", setBusy)
+  useEffect(() => { transcriptEnd.current?.scrollIntoView({ block: "end" }) }, [lines, interim])
+
+  // The server ended it (balance ran out, connection lost): leave the page with what was heard.
+  const serverEnded = view.billing.status === "ended" && view.billing.endReason !== "user"
+  useEffect(() => {
+    if (serverEnded && view.session.status === "idle") onEnded(null)
+  }, [serverEnded, view.session.status, onEnded])
+
+  const screenshot = async () => {
+    setShotError(null)
+    try { await api.invoke("chat:screenshot") } catch (err) { setShotError(errorText(err)) }
+  }
+  // ⌘ + ⇧ + S inside the window. (A global shortcut works when another app has focus.)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey) && e.shiftKey) { e.preventDefault(); void screenshot() }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  const end = async () => {
+    setEnding(true)
+    try {
+      const meeting = await api.invoke("interview:end")
+      onEnded(meeting?.id ?? null)
+    } finally {
+      setEnding(false); setConfirmEnd(false)
+    }
+  }
+
+  const fontSize = settings?.answerLength === "short" ? 17 : 18
+  const recording = view.session.status === "recording"
+  const connecting = view.session.status === "connecting" || view.starting
+  const status = view.session.notice ?? (captureError ? `音频采集失败：${captureError}` : connecting ? "正在准备转写…" : busy ? "正在回答…" : "正在聆听，问题结束后自动回答")
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="drag flex flex-none items-center gap-3.5 border-b border-[#e3e7ee] py-3 pl-5 pr-4 text-[13px]">
+        <span className={cn("inline-block h-2 w-2 rounded-full", recording ? "ia-blink bg-[#d64545]" : "bg-[#aaa]")} />
+        <b className="min-w-0 truncate">{view.setup?.role ?? "面试"}</b>
+        <span className="tabular-nums text-[#6f7887]">{clock(elapsed)}</span>
+        {!compact && <span className="text-[#6f7887]">已扣 {money(view.billing.costFen)} · 余额 {money(view.billing.balanceFen)}</span>}
+        <span className="flex-1" />
+        <Button size="sm" onClick={() => onCompact(!compact)}>{compact ? "完整" : "小窗"}</Button>
+        <Button size="sm" variant="danger" onClick={() => setConfirmEnd(true)}>结束面试</Button>
+      </div>
+
+      <div className={cn("grid min-h-0 flex-1", compact ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_400px]")}>
+        {!compact && (
+          <div className="scroll selectable flex flex-col gap-2.5 border-r border-[#e3e7ee] px-5 py-4">
+            {lines.length === 0 && !interim.them && !interim.you && <div className="m-auto text-center text-[#6f7887]">{connecting ? "正在准备转写…" : "等待面试官说话…"}</div>}
+            {lines.map((l, i) => <Bubble key={i} who={l.channel === "you" ? "me" : "hr"} text={l.text} />)}
+            {interim.them && <Bubble who="hr" text={interim.them} live />}
+            {interim.you && <Bubble who="me" text={interim.you} live />}
+            <div ref={transcriptEnd} />
+          </div>
+        )}
+
+        <div className="flex min-h-0 flex-col bg-[#fbfbfd]">
+          <div className="scroll selectable min-h-0 flex-1 px-4 pt-3">
+            {cards.length === 0 && (
+              <div className="grid h-full place-items-center text-center text-sm text-[#6f7887]">
+                面试官提问后会自动回答<br />屏幕上有题目时，点“截图回答”或按 ⌘ + ⇧ + S
+              </div>
+            )}
+            {cards.map((c, i) => <AnswerCard key={c.id} card={c} old={i > 0} fontSize={fontSize} />)}
+          </div>
+          <div className="flex flex-none items-center gap-2 border-t border-[#e3e7ee] px-4 py-3">
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#6f7887]">
+              <span className={cn("h-2 w-2 flex-none rounded-full", connecting ? "bg-[#c3c9d2]" : busy ? "ia-blink bg-[#2f6bf2]" : "ia-blink bg-[#259552]")} />
+              <span className="truncate">{shotError ?? status}</span>
+            </span>
+            <Button onClick={() => void screenshot()} disabled={!recording || busy} title="截取屏幕并直接回答（⌘ + ⇧ + S）">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><circle cx="12" cy="12" r="3" /></svg>
+              截图回答
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {confirmEnd && (
+        <Modal title="结束面试？" actions={<>
+          <Button onClick={() => setConfirmEnd(false)}>继续面试</Button>
+          <Button variant="primary" disabled={ending} onClick={() => void end()}>{ending ? "正在结束…" : "结束面试"}</Button>
+        </>}>
+          已进行 {clock(elapsed)}，共扣费 {money(view.billing.costFen)}。结束后停止计费，面试记录保存在这台电脑上。
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+function Bubble({ who, text, live }: { who: "hr" | "me"; text: string; live?: boolean }) {
+  return (
+    <div className={cn("max-w-[88%]", who === "me" && "self-end text-right")}>
+      <div className={cn("mb-0.5 text-xs font-semibold", who === "hr" ? "text-[#7a4fd8]" : "text-[#287786]")}>{who === "hr" ? "面试官" : "我"}</div>
+      <div className={cn("rounded-xl px-3 py-2 text-left", who === "hr" ? "bg-[#f2ecff]" : "bg-[#e5f4f6]", live && "opacity-70")}>{text}</div>
+    </div>
+  )
+}
+
+function AnswerCard({ card, old, fontSize }: { card: Card; old: boolean; fontSize: number }) {
+  const html = useMemo(() => renderMarkdown(card.text), [card.text])
+  return (
+    <div className={cn("border-b border-[#e3e7ee] py-3.5 transition-opacity", old && "opacity-55 hover:opacity-100")}>
+      <div className="flex items-baseline gap-2 text-[13px] text-[#6f7887]">
+        <span className={cn("flex-none rounded px-1.5 text-[11px] font-semibold",
+          card.kind === "shot" ? "bg-[#eaf1ff] text-[#2f6bf2]" : card.kind === "error" ? "bg-[#fdf2f2] text-[#d64545]" : "bg-[#f2ecff] text-[#7a4fd8]")}>
+          {card.kind === "shot" ? "截图" : card.kind === "error" ? "出错" : "面试官"}
+        </span>
+        {card.kind !== "shot" && <span className="min-w-0">{card.question}</span>}
+      </div>
+      {card.text
+        ? <div className="ia-answer mt-2 leading-relaxed" style={{ fontSize: old ? 15 : fontSize }} dangerouslySetInnerHTML={{ __html: html }} />
+        : <div className="mt-2 flex items-center gap-2 text-sm text-[#6f7887]"><span className="ia-spin inline-block h-3.5 w-3.5 rounded-full border-2 border-[#cad5f5] border-t-[#2f6bf2]" />{card.kind === "shot" ? "正在识别截图…" : "正在生成…"}</div>}
+    </div>
+  )
+}
+
+function fromHistory(history: ChatMessage[]): Card[] {
+  const out: Card[] = []
+  let heard: string | null = null
+  for (const m of history) {
+    if (m.role === "user" && m.kind === "auto") { heard = m.text; continue }
+    if (m.role !== "assistant") continue
+    const kind = m.kind === "screenshot" ? "shot" : m.kind === "error" ? "error" : "voice"
+    out.unshift({ id: m.id, kind, question: kind === "shot" ? "截图" : heard ?? "", text: m.text, streaming: false })
+    heard = null
+  }
+  return out
+}

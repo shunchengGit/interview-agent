@@ -19,3 +19,8 @@ const api: RendererApi = {
 }
 
 contextBridge.exposeInMainWorld("api", api)
+
+// Development screenshots only (IA_SNAPSHOT); not part of the app's API.
+if (process.env.IA_SNAPSHOT) contextBridge.exposeInMainWorld("__iaSnap", (name: string) => ipcRenderer.invoke("ia:snap", name))
+// Scripted interview (development): the device check treats audio as present, since nothing is listening.
+if (process.env.IA_FAKE_ASR) contextBridge.exposeInMainWorld("__iaFakeAudio", true)

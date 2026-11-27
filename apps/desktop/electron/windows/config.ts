@@ -26,8 +26,13 @@ export const WINDOW_SPECS: Record<WindowKind, WindowSpec> = {
   // been hidden and shown once, so after hide and unhide none of its buttons worked.
   main: { width: 360, height: 44, minWidth: 200, minHeight: 32, maxWidth: 900, maxHeight: 120, resizable: false, focusable: process.platform === "win32", decorated: false },
   // The attached panel: answers and live transcript as tabs, directly under the toolbar.
-  chat: { width: 528, height: 380, minWidth: 380, minHeight: 220, maxWidth: 900, maxHeight: 800, resizable: true, focusable: true, decorated: false }
+  chat: { width: 528, height: 380, minWidth: 380, minHeight: 220, maxWidth: 900, maxHeight: 800, resizable: true, focusable: true, decorated: false },
+  // interview-agent's main window: a normal app window (sidebar + pages). Created in main.ts, not by WindowManager.
+  app: { width: 1180, height: 760, minWidth: 900, minHeight: 600, maxWidth: 4000, maxHeight: 3000, resizable: true, focusable: true, decorated: true }
 }
+
+/** The compact answer window during an interview. */
+export const APP_COMPACT = { width: 420, height: 620, minWidth: 340, minHeight: 360 }
 
 /** The suggestions rail on the left of the panel; the panel widens by this while it shows. */
 export const SUGGESTIONS_WIDTH = 200

@@ -102,3 +102,39 @@ textarea,
 select {
   color-scheme: dark;
 }
+
+/* ------------------------------------------------------------------ interview-agent app window */
+/* A normal, opaque app window with light colors (Meetingly's windows are dark glass). */
+body[data-window="app"],
+body[data-window="app"] #root {
+  background: #ffffff !important;
+  color: #1f2733;
+  height: 100vh;
+  user-select: auto;
+}
+body[data-window="app"] .scroll {
+  scrollbar-color: rgb(0 0 0 / 0.18) transparent;
+}
+body[data-window="app"] .scroll::-webkit-scrollbar-thumb {
+  background: rgb(0 0 0 / 0.18);
+}
+@keyframes ia-spin { to { transform: rotate(360deg); } }
+@keyframes ia-blink { 50% { opacity: 0.3; } }
+.ia-spin { animation: ia-spin 0.7s linear infinite; }
+.ia-blink { animation: ia-blink 1.4s infinite; }
+
+/* Answers in the app window: code readable but smaller than the answer, wrapped instead of overflowing. */
+body[data-window="app"] .ia-answer strong { font-weight: 700; }
+body[data-window="app"] .ia-answer p { margin: 0 0 6px; }
+body[data-window="app"] .ia-answer ul,
+body[data-window="app"] .ia-answer ol { margin: 6px 0 0; padding-left: 20px; font-size: 0.86em; font-weight: 400; }
+body[data-window="app"] .ia-answer li { margin: 3px 0; list-style: disc; }
+body[data-window="app"] .ia-answer ol li { list-style: decimal; }
+body[data-window="app"] .ia-answer pre {
+  margin: 8px 0; padding: 10px 12px; border-radius: 8px;
+  background: #1e2330; color: #dde3ee;
+  font: 12px/1.6 ui-monospace, Menlo, monospace;
+  white-space: pre-wrap; word-break: break-word; overflow-x: auto;
+}
+body[data-window="app"] .ia-answer code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; }
+body[data-window="app"] .ia-answer pre code { font-size: inherit; }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, desktopCapturer, safeStorage, session as electronSession, shell } from "electron"
+import { app, desktopCapturer, safeStorage, session as electronSession, shell } from "electron"
 import fs from "node:fs"
 import path from "node:path"
 import { openOwnKeyForm, registerIpc } from "./ipc"
@@ -15,7 +15,6 @@ import { RefineModels } from "./services/refine"
 import { SettingsStore } from "./services/settings"
 import { TranscriptAutosave } from "./services/transcriptFiles"
 import { setLocale } from "../shared/i18n"
-import { autoAnswerAllowed } from "../shared/types"
 import { SuggestionService } from "./services/suggestions"
 import { PlanService } from "./services/plan"
 import { OwnKeyService } from "./services/ownKey"
@@ -23,6 +22,12 @@ import { keychainBox, sealLegacyOwnKey } from "./services/secretBox"
 import { ShortcutManager } from "./shortcuts"
 import { createTray } from "./tray"
 import { WindowManager } from "./windows/WindowManager"
+import { AppWindow } from "./windows/AppWindow"
+import { AccountService, DEFAULT_API_URL } from "./services/account"
+import { BillingService } from "./services/billing"
+import { InterviewController } from "./services/interview"
+import { registerAppIpc } from "./ipc/app"
+import { ScriptedAsrSocket } from "./services/scriptedAsr"
 import { runRefineSmoke, runSmokeTest } from "./smoke"
 import { startAutoUpdates } from "./updater"
 
@@ -55,7 +60,12 @@ function bootstrap(): void {
   })
   setLocale(settings.uiLocale())
   const box = keychainBox(safeStorage)
-  const llm = new Llm(settings, undefined, box)
+  // interview-agent: one server for accounts and billing (services/api, or services/mock in development).
+  // The relay lives at the same address in development; IA_RELAY_URL overrides it.
+  const apiUrl = (process.env.IA_API_URL || DEFAULT_API_URL).replace(/\/+$/, "")
+  const account = new AccountService({ apiUrl, file: path.join(userData, "session.bin"), box, deviceLabel: `${process.platform} ${app.getVersion()}` })
+  const billing = new BillingService(account)
+  const llm = new Llm(settings, process.env.IA_RELAY_URL || apiUrl, box, () => account.accessToken())
   const meetings = new MeetingStore(path.join(userData, "meetings.json"))
   const reports = new ReportGenerator({ llm, meetings, settings })
   const modelDir = process.env.MEETINGLY_MODEL_DIR || path.join(userData, "models")
@@ -79,10 +89,14 @@ function bootstrap(): void {
   const session = new RecordingSession({
     settings,
     meetings,
-    reports,
+    // No meeting reports in interview-agent: they would call the model after billing has stopped.
+    reports: { generate: async () => {}, resumeUnfinished: async () => {} } as unknown as ReportGenerator,
     asrModel,
     refine: (language) => refineModels.forLanguage(language),
-    cloudTranscription: () => plan.getState().plan === "unlimited",
+    // interview-agent transcribes on this computer only (cloud transcription was removed).
+    cloudTranscription: () => false,
+    // IA_FAKE_ASR=1 (development, unpackaged only): a scripted interview instead of listening.
+    ...(process.env.IA_FAKE_ASR && !app.isPackaged ? { createSocket: () => new ScriptedAsrSocket() } : {}),
     onFinished: (meeting) => {
       try {
         lastTranscript = autosave.finish(meeting)
@@ -102,15 +116,18 @@ function bootstrap(): void {
     }
   }, 60_000)
   const windows = new WindowManager(path.join(__dirname, "preload.js"))
+  const appWindow = new AppWindow(path.join(__dirname, "preload.js"), (contents) => windows.emit("created", "app", contents))
   const chat = new ChatService({
     settings,
     llm,
     session,
     capture: captureScreen,
     hideForCapture: () => windows.hideForCapture(),
-    canAutoAnswer: () => autoAnswerAllowed(plan.getState())
+    // interview-agent has no plans: every signed-in user answers hands-free (the relay only allows it mid-interview).
+    canAutoAnswer: () => account.get().status === "signed-in"
   })
   const suggestions = new SuggestionService({ settings, llm, session, chat })
+  const interview = new InterviewController({ billing, session, chat, settings, meetings })
 
   const cloud = new CloudSync({
     settings,
@@ -147,20 +164,31 @@ function bootstrap(): void {
     } catch {
       logger.warn("settings", "The existing API key needs an available OS keychain; the saved setting was retained.")
     }
-    if (process.platform === "darwin") app.dock?.hide()
+    // Meetingly hid the Dock icon (toolbar app); interview-agent is a normal windowed app.
+    if (process.platform === "darwin" && process.env.IGPT_SMOKE) app.dock?.hide()
     installSystemAudioHandler()
-    registerIpc({ settings, windows, session, chat, suggestions, meetings, reports, logger, cloud, plan, ownKey, transcripts })
+    registerIpc({ settings, windows, session, chat, suggestions, meetings, reports, logger, cloud, plan, ownKey, transcripts, appWindow })
+    registerAppIpc({ appWindow, account, billing, interview, meetings, apiUrl })
+    // interview-agent never hides its window from screen capture.
+    if (settings.get().stealth) settings.update({ stealth: false })
     instrument({ logger, settings, session, chat, windows })
     applySettings()
     settings.onChange(applySettings)
     // A new meeting language applies at once, mid-session too.
     settings.onChange(() => session.syncEngine())
     // A meeting left mid-report by a crash or a quit would sit on "processing" forever.
-    void reports.resumeUnfinished()
-    // Reconnect to the linked account, if any. Never blocks startup.
-    void cloud.start().catch((err) => logger.warn("cloud", "start failed", err))
-    if (!process.env.IGPT_SMOKE) plan.start()
-    windows.createMain()
+    if (process.env.IGPT_SMOKE) void reports.resumeUnfinished()
+    // interview-agent replaces Meetingly's account sync, plans and toolbar with its own window and account.
+    void account.restore().then((s) => logger.info("account", `restore ${s.status}`))
+    if (process.env.IGPT_SMOKE) {
+      void cloud.start().catch((err) => logger.warn("cloud", "start failed", err))
+      windows.createMain()
+    } else {
+      appWindow.show()
+      // IA_SNAPSHOT=<dir>: development check. Drives the app window through IA_SNAPSHOT_SCRIPT (JavaScript run in the
+      // renderer, which may call window.__snap(name)) and saves each capture as <dir>/<name>.png, then quits.
+      if (process.env.IA_SNAPSHOT && !app.isPackaged) void runSnapshots(appWindow, process.env.IA_SNAPSHOT, process.env.IA_SNAPSHOT_SCRIPT ?? "")
+    }
     createTray(windows, settings, {
       openWeb: (page) => void cloud.openWeb(page),
       openLogs: () => shell.showItemInFolder(logger.file),
@@ -218,11 +246,9 @@ function bootstrap(): void {
     if (process.env.IGPT_SMOKE) void runSmokeTest(process.env.IGPT_SMOKE, { windows, chat, session, settings, cloud, meetings, asrModel })
   })
 
-  app.on("second-instance", () => windows.centerMain())
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) windows.createMain()
-    else windows.centerMain()
-  })
+  app.on("second-instance", () => appWindow.show())
+  app.on("activate", () => appWindow.show())
+  app.on("before-quit", () => { appWindow.quitting = true })
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit()
   })
@@ -232,8 +258,32 @@ function bootstrap(): void {
     // Quitting mid-session saves it like Finish: the meeting and its .txt now, the report on the next start
     // (reports.resumeUnfinished). Smoke runs end with a quit and must leave nothing behind.
     if (process.env.IGPT_SMOKE) session.cancel()
-    else void session.finish()
+    else void interview.end()
   })
+}
+
+/** Development only: screenshots of the app window for visual checks (see IA_SNAPSHOT above). */
+async function runSnapshots(appWindow: AppWindow, dir: string, script: string): Promise<void> {
+  const { ipcMain } = await import("electron")
+  fs.mkdirSync(dir, { recursive: true })
+  let win = appWindow.get()
+  for (let i = 0; i < 50 && !win; i++) { await new Promise((r) => setTimeout(r, 100)); win = appWindow.get() }
+  if (!win) return app.exit(1)
+  await new Promise<void>((r) => (win!.webContents.isLoading() ? win!.webContents.once("did-finish-load", () => r()) : r()))
+  ipcMain.handle("ia:snap", async (_e, name: string) => {
+    const img = await win!.webContents.capturePage()
+    fs.writeFileSync(path.join(dir, `${String(name).replace(/[^a-z0-9-]/gi, "")}.png`), img.toPNG())
+    return true
+  })
+  try {
+    // The script's last value must be JSON-serializable (or nothing): wrap it so it always is.
+    const result = await win.webContents.executeJavaScript(`(async () => { const __snap = (n) => window.__iaSnap(n); const out = await (async () => { ${script} })(); return JSON.stringify(out ?? null) })()`)
+    console.log("[snapshot] done", result)
+  } catch (err) {
+    console.error("[snapshot] script failed:", (err as Error).message)
+  }
+  appWindow.quitting = true
+  app.exit(0)
 }
 
 /** Everything already written with console.* lands in the log file too. */

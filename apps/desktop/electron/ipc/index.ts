@@ -14,6 +14,7 @@ import { suggestionsVisible } from "../../shared/types"
 import { SUGGESTIONS_WIDTH } from "../windows/config"
 import type { WindowManager } from "../windows/WindowManager"
 import { rendererSettingsPatch, trustedFrame } from "./guard"
+import type { AppWindow } from "../windows/AppWindow"
 
 export interface IpcDeps {
   settings: SettingsStore
@@ -28,6 +29,8 @@ export interface IpcDeps {
   plan: PlanService
   ownKey: OwnKeyService
   transcripts: { reveal: () => void }
+  /** interview-agent's main window: also a trusted sender, and gets every broadcast. */
+  appWindow?: AppWindow
 }
 
 type Handler<K extends InvokeChannel> = (
@@ -36,10 +39,11 @@ type Handler<K extends InvokeChannel> = (
 ) => ReturnType<InvokeMap[K]> | Promise<ReturnType<InvokeMap[K]>>
 
 /** Typed `ipcMain.handle`. Errors are logged once and rejected to the renderer as plain messages. */
-function registerHandler<K extends InvokeChannel>(channel: K, fn: Handler<K>, windows: WindowManager): void {
+function registerHandler<K extends InvokeChannel>(channel: K, fn: Handler<K>, windows: WindowManager, appWindow?: AppWindow): void {
   ipcMain.handle(channel, async (event, ...args) => {
     try {
-      if (!trustedFrame(Boolean(windows.kindOf(event.sender)), event.senderFrame, event.sender.mainFrame)) {
+      const owned = Boolean(windows.kindOf(event.sender)) || Boolean(appWindow?.owns(event.sender))
+      if (!trustedFrame(owned, event.senderFrame, event.sender.mainFrame)) {
         throw new Error("Untrusted IPC sender")
       }
       return await fn(event, ...(args as Parameters<InvokeMap[K]>))
@@ -61,8 +65,15 @@ export function openOwnKeyForm(windows: WindowManager): void {
 }
 
 export function registerIpc(deps: IpcDeps): void {
-  const { settings, windows, session, chat, suggestions, meetings, logger, cloud, plan, ownKey, transcripts } = deps
-  const handle = <K extends InvokeChannel>(channel: K, fn: Handler<K>) => registerHandler(channel, fn, windows)
+  const { settings, windows, session, chat, suggestions, meetings, logger, cloud, plan, ownKey, transcripts, appWindow } = deps
+  const handle = <K extends InvokeChannel>(channel: K, fn: Handler<K>) => registerHandler(channel, fn, windows, appWindow)
+  // Every broadcast also reaches the app window, so the interview page sees the same events as Meetingly's panel.
+  if (appWindow) {
+    const broadcast = windows.broadcast.bind(windows)
+    windows.broadcast = ((channel, payload) => { broadcast(channel, payload); appWindow.send(channel, payload) }) as typeof windows.broadcast
+    const send = windows.send.bind(windows)
+    windows.send = ((kind, channel, payload) => { send(kind, channel, payload); if (kind === "chat") appWindow.send(channel, payload) }) as typeof windows.send
+  }
 
   // Settings
   handle("settings:get", () => settings.view())
@@ -166,7 +177,8 @@ export function registerIpc(deps: IpcDeps): void {
   session.on("state", (state) => {
     fitPanel()
     // Audio capture lives in the panel: it must exist (shown or not) whenever a session runs.
-    if (state.status !== "idle") windows.ensure("chat")
+    // With the app window, capture runs there instead (InterviewPage).
+    if (state.status !== "idle" && !appWindow) windows.ensure("chat")
     else suggestions.reset()
     windows.broadcast("session:state", state)
   })
@@ -180,7 +192,7 @@ export function registerIpc(deps: IpcDeps): void {
   chat.on("message", (message) => windows.broadcast("chat:message", message))
   // A hands-free answer is useless if the chat window is hidden.
   // Background: never un-hides the app on its own; the answer waits in chat until the user shows it.
-  chat.on("auto-answer", () => windows.showPanel("answers", { background: true }))
+  chat.on("auto-answer", () => { if (!appWindow) windows.showPanel("answers", { background: true }) })
   chat.on("chunk", (chunk) => windows.send("chat", "chat:chunk", chunk))
   chat.on("busy", (busy) => windows.broadcast("chat:busy", busy))
   chat.on("cleared", () => windows.broadcast("chat:cleared", undefined))

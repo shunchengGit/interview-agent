@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { CheckStatus } from "@shared/interview"
+import type { AccountState } from "@shared/account"
+import { api } from "@/lib/api"
+import { listAudioInputs, startAudioCapture, type AudioCapture, type AudioInputDevice } from "@/lib/audio"
+import { useSettings } from "@/lib/hooks"
+import { cn } from "@/lib/utils"
+import { money } from "./ui"
+
+/**
+ * The four checks before an interview, run automatically: microphone and system audio with live meters
+ * (real capture, the same path the interview uses), the speech model, and service + balance.
+ * Each item only shows a fix button when it fails.
+ */
+
+export interface CheckResult { mic: CheckStatus; system: CheckStatus; model: CheckStatus; network: CheckStatus }
+
+interface Row { status: CheckStatus; text: string; fix?: { label: string; run: () => void } }
+
+const HEARD = 0.02          // RMS above this counts as sound
+const LISTEN_MS = 8000
+
+export function DeviceCheck({ account, onChange, onContactAdmin }: {
+  account: AccountState
+  onChange: (r: CheckResult) => void
+  onContactAdmin: () => void
+}) {
+  const [settings, update] = useSettings()
+  const [rows, setRows] = useState<Record<keyof CheckResult, Row>>({
+    mic: { status: "idle", text: "" }, system: { status: "idle", text: "" }, model: { status: "idle", text: "" }, network: { status: "idle", text: "" }
+  })
+  const [levels, setLevels] = useState({ mic: 0, system: 0 })
+  const [devices, setDevices] = useState<AudioInputDevice[]>([])
+  const capture = useRef<AudioCapture | null>(null)
+  const run = useRef(0)
+
+  const set = useCallback((k: keyof CheckResult, row: Row) => setRows((cur) => ({ ...cur, [k]: row })), [])
+  useEffect(() => { onChange({ mic: rows.mic.status, system: rows.system.status, model: rows.model.status, network: rows.network.status }) }, [rows, onChange])
+
+  const stopCapture = () => { capture.current?.stop(); capture.current = null; setLevels({ mic: 0, system: 0 }) }
+
+  /** Capture both channels for a few seconds; pass each one that heard sound. */
+  const checkAudio = useCallback(async (id: number) => {
+    stopCapture()
+    if ((window as { __iaFakeAudio?: boolean }).__iaFakeAudio) {
+      set("mic", { status: "ok", text: "已听到你的声音（开发模式：脚本面试）" })
+      set("system", { status: "ok", text: "已采集到系统声音（开发模式：脚本面试）" })
+      return
+    }
+    set("mic", { status: "running", text: "请说几句话，电平条会随声音跳动" })
+    set("system", { status: "running", text: "检测会议软件的声音…" })
+    const heard = { mic: false, system: false }
+    try {
+      const c = await startAudioCapture("both", settings?.audioDeviceId ?? "", () => {}, (l) => {
+        const mic = l.microphone ?? 0, system = l.system ?? 0
+        setLevels({ mic, system })
+        if (!heard.mic && mic > HEARD) { heard.mic = true; set("mic", { status: "ok", text: "已听到你的声音" }) }
+        if (!heard.system && system > HEARD) { heard.system = true; set("system", { status: "ok", text: "已采集到系统声音" }) }
+      })
+      if (id !== run.current) return c.stop()
+      capture.current = c
+      void listAudioInputs().then(setDevices)
+      setTimeout(() => {
+        if (id !== run.current) return
+        stopCapture()
+        if (!heard.mic) set("mic", { status: "fail", text: "没有检测到声音，检查麦克风是否静音，或换一个麦克风", fix: { label: "重新检测", run: () => void restart() } })
+        // System audio is silent until the meeting plays something: allow starting, but say so.
+        if (!heard.system) set("system", { status: "warn", text: "暂时没有声音。打开会议软件后，对方说话时会自动采集" })
+      }, LISTEN_MS)
+    } catch (err) {
+      if (id !== run.current) return
+      const text = (err as Error).message || "无法使用麦克风"
+      set("mic", { status: "fail", text: `${text}。在 系统设置 › 隐私与安全性 › 麦克风 中允许“面试助手”`, fix: { label: "已允许，重试", run: () => void restart() } })
+      set("system", { status: "warn", text: "麦克风可用后再检测" })
+    }
+  }, [settings?.audioDeviceId, set])
+
+  const checkModel = useCallback(async () => {
+    // Meetingly downloads the speech model in the background on first launch and on first start.
+    set("model", { status: "ok", text: "本地中文转写 · 首次开始面试时自动准备" })
+  }, [set])
+
+  const checkNetwork = useCallback(async (id: number) => {
+    set("network", { status: "running", text: "检测中" })
+    const h = await api.invoke("health:check")
+    if (id !== run.current) return
+    if (!h.ok) return set("network", { status: "fail", text: h.error ?? "无法连接服务", fix: { label: "重试", run: () => void checkNetwork(run.current) } })
+    let a = account
+    try { a = await api.invoke("account:refresh") } catch { /* shows the last known balance */ }
+    if (id !== run.current) return
+    const mins = a.minutesLeft ?? 0
+    const base = `延迟 ${h.latencyMs} ms · 余额 ${money(a.balanceFen)} · 约可面试 ${mins} 分钟`
+    if (mins < 1) set("network", { status: "fail", text: `余额不足 1 分钟`, fix: { label: "联系管理员", run: onContactAdmin } })
+    else if (mins < 30) set("network", { status: "warn", text: `${base}。余额偏低，建议先联系管理员充值`, fix: { label: "联系管理员", run: onContactAdmin } })
+    else set("network", { status: "ok", text: base })
+  }, [account, onContactAdmin, set])
+
+  const restart = useCallback(async () => {
+    const id = ++run.current
+    void checkAudio(id); void checkModel(); void checkNetwork(id)
+  }, [checkAudio, checkModel, checkNetwork])
+
+  useEffect(() => { if (settings) void restart() }, [settings?.audioDeviceId]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { run.current++; stopCapture() }, [])
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <span className="font-semibold">设备检测 <span className="ml-1.5 text-xs font-normal text-[#6f7887]">请先打开会议软件，确认两路声音都能听到</span></span>
+        <button className="text-xs text-[#2f6bf2]" onClick={() => void restart()}>全部重新检测</button>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <Card title="麦克风（我）" row={rows.mic} meter={levels.mic} meterColor="#287786">
+          <select className="min-w-0 max-w-[180px] flex-1 rounded-md border border-[#e3e7ee] bg-white px-1.5 py-0.5 text-xs"
+            value={settings?.audioDeviceId ?? ""} onChange={(e) => void update({ audioDeviceId: e.target.value })}>
+            <option value="">系统默认麦克风</option>
+            {devices.filter((d) => !d.isMonitor).map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+          </select>
+        </Card>
+        <Card title="面试官声音" row={rows.system} meter={levels.system} meterColor="#7a4fd8">
+          <span className="truncate text-[11px] text-[#6f7887]">采集电脑播放的全部声音</span>
+        </Card>
+        <Card title="本地中文转写" row={rows.model} />
+        <Card title="网络与余额" row={rows.network} />
+      </div>
+    </div>
+  )
+}
+
+function Card({ title, row, meter, meterColor, children }: { title: string; row: Row; meter?: number; meterColor?: string; children?: React.ReactNode }) {
+  const label = { idle: "", running: "检测中", ok: "正常", warn: "提醒", fail: "需处理" }[row.status]
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-1.5 rounded-xl border bg-white px-3.5 py-3",
+      row.status === "ok" && "border-[#bfe3cc] bg-[#fbfefc]",
+      (row.status === "fail" || row.status === "warn") && "border-[#f0d39a] bg-[#fffbf2]",
+      (row.status === "idle" || row.status === "running") && "border-[#e3e7ee]")}>
+      <div className="flex items-center gap-2">
+        <StatusIcon status={row.status} />
+        <b className="font-semibold">{title}</b>
+        <span className={cn("ml-auto text-xs", row.status === "ok" ? "text-[#259552]" : row.status === "fail" || row.status === "warn" ? "text-[#c07a10]" : "text-[#6f7887]")}>{label}</span>
+      </div>
+      <div className={cn("min-h-[18px] text-xs", row.status === "fail" ? "text-[#9a6208]" : "text-[#6f7887]")}>{row.text}</div>
+      {meter !== undefined && (
+        <div className="h-1.5 overflow-hidden rounded bg-[#edf0f4]">
+          <i className="block h-full rounded transition-[width] duration-75" style={{ width: `${Math.min(100, meter * 400)}%`, background: meterColor }} />
+        </div>
+      )}
+      {children && <div className="mt-auto flex items-center justify-between gap-2">{children}</div>}
+      {row.fix && <button className="self-start rounded-md bg-[#2f6bf2] px-2.5 py-1 text-xs font-semibold text-white" onClick={row.fix.run}>{row.fix.label}</button>}
+    </div>
+  )
+}
+
+function StatusIcon({ status }: { status: CheckStatus }) {
+  if (status === "running") return <span className="ia-spin h-[18px] w-[18px] flex-none rounded-full border-2 border-[#c5d4f3] border-t-[#2f6bf2]" />
+  const bg = status === "ok" ? "#259552" : status === "fail" || status === "warn" ? "#c07a10" : "#d3d9e2"
+  return <span className="grid h-[18px] w-[18px] flex-none place-items-center rounded-full text-[10px] font-bold text-white" style={{ background: bg }}>{status === "ok" ? "✓" : status === "fail" || status === "warn" ? "!" : ""}</span>
+}
