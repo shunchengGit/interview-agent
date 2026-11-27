@@ -1,0 +1,42 @@
+name: UI test
+
+# Real mouse and keyboard on a clean Windows desktop nobody else is using: click the toolbar's eye button (hide all),
+# press Ctrl+B (show again), then click the chat button; it must open and close the panel every time.
+# Actions → UI test → Run workflow, or a push to fix/**.
+# (Upstream also ran this against its v1.2.0 tag as a regression control; that tag is not in this repository.)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["fix/**"]
+
+jobs:
+  toolbar:
+    name: Toolbar after hide and Ctrl+B (${{ matrix.code }}, ${{ matrix.plan }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { code: current, plan: click-key }
+          - { code: current, plan: api-api }
+          - { code: current, plan: drag }
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci
+      - name: Real clicks and Ctrl+B
+        env:
+          HW_ROUNDS: "3"
+          HW_PLAN: ${{ matrix.plan }}
+        run: node scripts/smoke.mjs hardware

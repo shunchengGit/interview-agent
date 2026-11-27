@@ -1,0 +1,12 @@
+Interview Agent
+
+This product includes software derived from Meetingly
+(https://github.com/iskandaryv/meetingly-ai), licensed under the Apache License,
+Version 2.0. See LICENSE for the full license text.
+
+The derived code lives in apps/desktop (from Meetingly's app/) and services/relay
+(from Meetingly's relay/). It has been modified from the original. Copyright and
+attribution notices in those source files are retained.
+
+"Meetingly" is the name of the upstream project. This product is not affiliated with
+or endorsed by the Meetingly authors, and does not use the Meetingly name or marks.
