@@ -1,0 +1,9 @@
+{
+  "name": "@interview-agent/contract",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Request and response types shared by the desktop client, the mock server and the services.",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}
