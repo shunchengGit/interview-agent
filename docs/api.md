@@ -6,35 +6,24 @@
 
 ## 计费规则
 
-- 单价 ¥0.10/分钟，按**有效时长**的每个开始分钟计费。开始面试立即扣第 1 分钟。
-- 有效时长只计“进行中”的时间。暂停（用户暂停或余额不足）期间不计时、不扣费。
-- 已扣的分钟不退。在已付费的分钟内暂停、恢复或结束，不会再扣。
-- 下一分钟扣不起时，面试进入 `paused_balance`，有效时长冻结在已付费的部分，余额不会变成负数。管理员充值后，下一次心跳自动恢复。
-- 计时只用**数据库时钟**（`UTC_TIMESTAMP(3)`），客户端上报的时间一律不用。
+- 单价 ¥0.10/分钟，从开始面试起，每开始一分钟就扣一分钟。开始面试时立即扣第 1 分钟。
+- 面试只有两种状态：进行中、已结束。**不支持暂停。**
+- 已经扣掉的分钟不退。在已付费的分钟内结束面试，不会再扣费。
+- 余额不够扣下一分钟时，面试自动结束，结束时间记为最后一个已付费分钟的末尾，余额不会变成负数。充值后需要重新开始一场面试。
+- 计时只用**数据库时钟**（`UTC_TIMESTAMP(3)`），不信任客户端上报的时间。
 
 ## 面试状态
 
 ```
-            pause                     resume
-  active ─────────► paused ──────────────────► active
-    │                 │
-    │ 余额不够下一分钟   │ 暂停超过 30 分钟
-    ▼                 ▼
-paused_balance      ended (pause_timeout)
-    │ 充值后心跳
-    ▼
-  active
-
-任意未结束状态 ── 用户结束 / 退出登录 / 90 秒无心跳 ──► ended
+active ── 用户结束 / 余额不足 / 退出登录 / 90 秒无心跳 ──► ended
 ```
 
 | 常量 | 值 | 位置 |
 |---|---|---|
 | 单价 | 10 分 / 分钟 | `src/billing.ts` |
 | 心跳超时 | 90 秒 | `src/billing.ts` |
-| 暂停上限 | 30 分钟 | `src/billing.ts` |
 
-客户端每 30 秒发一次心跳。90 秒没有心跳，服务端关闭面试，**只按最后一次心跳之前的时间计费**。后台每 30 秒扫描一次，关闭失联的面试。
+客户端每 30 秒发送一次心跳。超过 90 秒没有心跳，服务端结束面试，**只按最后一次心跳之前的时长计费**。后台每 30 秒扫描一次，结束失联的面试。
 
 ## 接口
 
@@ -47,16 +36,14 @@ paused_balance      ended (pause_timeout)
 | POST | `/v1/auth/logout` | 撤销当前设备，结束这台设备上正在进行的面试 |
 | GET | `/v1/me` | 账号、余额（分）、单价、可用分钟数、进行中的面试 |
 | POST | `/v1/interviews` | 开始面试并扣第 1 分钟。余额不足返回 402，已有进行中的面试返回 409 |
-| POST | `/v1/interviews/:id/heartbeat` | 补扣到期的分钟，返回当前状态 |
-| POST | `/v1/interviews/:id/pause` | 暂停，不计费 |
-| POST | `/v1/interviews/:id/resume` | 恢复。需要新的一分钟但余额不足时返回 402 |
+| POST | `/v1/interviews/:id/heartbeat` | 补扣到期的分钟，返回当前状态。余额不足时面试结束，返回 `status: ended, endReason: balance` |
 | POST | `/v1/interviews/:id/end` | 结束，返回最终时长和费用 |
 
 面试相关接口都返回同一结构：
 
 ```json
-{ "id": 1, "status": "active", "activeSeconds": 75, "billedMinutes": 2,
-  "costFen": 20, "balanceFen": 1980, "pauseRemainingSeconds": null, "endReason": null }
+{ "id": 1, "status": "active", "elapsedSeconds": 75, "billedMinutes": 2,
+  "costFen": 20, "balanceFen": 1980, "endReason": null }
 ```
 
 错误统一为 `{ "error": { "code": "insufficient_balance", "message": "余额不足 1 分钟，请联系管理员充值" } }`。`message` 可以直接显示给用户。

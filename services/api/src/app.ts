@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify"
 import type { Db } from "./db.js"
 import type { Config } from "./config.js"
-import { ApiError, endInterview, entitlement, heartbeat, pauseInterview, resumeInterview, startInterview } from "./interviews.js"
+import { ApiError, endInterview, entitlement, heartbeat, startInterview } from "./interviews.js"
 import { createUser, deviceActive, login, logout, me, refresh, topUp } from "./accounts.js"
 import { PRICE_FEN_PER_MIN } from "./billing.js"
 import { secretEquals, verifyAccess } from "./tokens.js"
@@ -70,8 +70,6 @@ export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToke
   // ------------------------------------------------------------ client: interviews
   app.post("/v1/interviews", { preHandler: requireUser }, async (req, reply) => reply.status(201).send(await startInterview(db, uid(req), req.auth!.deviceId)))
   app.post("/v1/interviews/:id/heartbeat", { preHandler: requireUser, schema: { params: idParam } }, async (req) => heartbeat(db, uid(req), (req.params as { id: number }).id))
-  app.post("/v1/interviews/:id/pause", { preHandler: requireUser, schema: { params: idParam } }, async (req) => pauseInterview(db, uid(req), (req.params as { id: number }).id))
-  app.post("/v1/interviews/:id/resume", { preHandler: requireUser, schema: { params: idParam } }, async (req) => resumeInterview(db, uid(req), (req.params as { id: number }).id))
   app.post("/v1/interviews/:id/end", { preHandler: requireUser, schema: { params: idParam } }, async (req) => endInterview(db, uid(req), (req.params as { id: number }).id))
 
   // ------------------------------------------------------------ relay (internal network only)

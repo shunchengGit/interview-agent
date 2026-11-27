@@ -27,23 +27,19 @@ CREATE TABLE devices (
   CONSTRAINT fk_devices_user FOREIGN KEY (user_id) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
--- Billing is on active seconds only. While running, active time = active_seconds + (now - segment_started_at).
--- Pausing folds the open segment into active_seconds and sets segment_started_at to NULL.
+-- An interview is running or ended; there is no pause. Billed per started minute since started_at.
 CREATE TABLE interviews (
   id                  BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   user_id             BIGINT UNSIGNED NOT NULL,
   device_id           BIGINT UNSIGNED NOT NULL,
-  status              ENUM('active','paused','paused_balance','ended') NOT NULL,
+  status              ENUM('active','ended') NOT NULL,
   started_at          DATETIME(3) NOT NULL,
-  segment_started_at  DATETIME(3) NULL,
-  active_seconds      INT UNSIGNED NOT NULL DEFAULT 0,
-  paused_at           DATETIME(3) NULL,
   last_heartbeat_at   DATETIME(3) NOT NULL,
   billed_minutes      INT UNSIGNED NOT NULL DEFAULT 0,
   price_fen_per_min   INT UNSIGNED NOT NULL,
   ended_at            DATETIME(3) NULL,
-  end_reason          ENUM('user','heartbeat_timeout','pause_timeout','logout','admin') NULL,
-  -- Generated column: non-NULL only while not ended, so the unique key allows one open interview per user.
+  end_reason          ENUM('user','heartbeat_timeout','balance','logout','admin') NULL,
+  -- Generated column: non-NULL only while running, so the unique key allows one open interview per user.
   open_user_id        BIGINT UNSIGNED AS (IF(status = 'ended', NULL, user_id)) STORED,
   UNIQUE KEY uq_interviews_one_open (open_user_id),
   KEY ix_interviews_user (user_id, started_at),

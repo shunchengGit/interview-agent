@@ -77,7 +77,7 @@ export async function login(db: Db, secret: string, username: string, password: 
   await db.query("DELETE FROM login_attempts WHERE scope = ?", [scopes[0]])
 
   const userId = Number(u.id)
-  const [open] = await db.query<RowDataPacket[]>("SELECT id FROM interviews WHERE user_id = ? AND status <> 'ended'", [userId])
+  const [open] = await db.query<RowDataPacket[]>("SELECT id FROM interviews WHERE user_id = ? AND status = 'active'", [userId])
   for (const r of open) await endInterview(db, userId, Number(r.id), "logout")
 
   const refresh = newRefreshToken()
@@ -117,7 +117,7 @@ export async function refresh(db: Db, secret: string, refreshToken: string): Pro
 }
 
 export async function logout(db: Db, userId: number, deviceId: number): Promise<void> {
-  const [open] = await db.query<RowDataPacket[]>("SELECT id FROM interviews WHERE user_id = ? AND device_id = ? AND status <> 'ended'", [userId, deviceId])
+  const [open] = await db.query<RowDataPacket[]>("SELECT id FROM interviews WHERE user_id = ? AND device_id = ? AND status = 'active'", [userId, deviceId])
   for (const r of open) await endInterview(db, userId, Number(r.id), "logout")
   await db.query("UPDATE devices SET revoked_at = UTC_TIMESTAMP(3) WHERE id = ? AND user_id = ?", [deviceId, userId])
 }
@@ -134,7 +134,7 @@ export async function me(db: Db, userId: number) {
   const [rows] = await db.query<RowDataPacket[]>("SELECT id, username, balance_fen FROM users WHERE id = ?", [userId])
   const u = rows[0]
   if (!u) throw new ApiError(404, "user_not_found", "账号不存在")
-  const [open] = await db.query<RowDataPacket[]>("SELECT id, status FROM interviews WHERE user_id = ? AND status <> 'ended'", [userId])
+  const [open] = await db.query<RowDataPacket[]>("SELECT id, status FROM interviews WHERE user_id = ? AND status = 'active'", [userId])
   return { id: Number(u.id), username: String(u.username), balanceFen: Number(u.balance_fen), openInterview: open[0] ? { id: Number(open[0].id), status: String(open[0].status) } : null }
 }
 

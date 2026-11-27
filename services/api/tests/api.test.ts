@@ -106,37 +106,20 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
       expect((await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })).body).toMatchObject({ billedMinutes: 2, balanceFen: 80 })
     })
 
-    it("does not charge while paused, and keeps the paid minute when resuming", async () => {
-      const a = await userWith(100)
-      const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await rewind(db, id, 20)
-      const p = await call("POST", `/v1/interviews/${id}/pause`, { headers: auth(a.token) })
-      expect(p.body).toMatchObject({ status: "paused", billedMinutes: 1, balanceFen: 90 })
-      expect(p.body.pauseRemainingSeconds).toBeGreaterThan(1700)
-
-      await rewind(db, id, 600)     // 10 minutes paused
-      expect((await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })).body).toMatchObject({ status: "paused", billedMinutes: 1, balanceFen: 90 })
-
-      // Resume at ~20s active: still inside the paid minute, nothing more is charged.
-      const r = await call("POST", `/v1/interviews/${id}/resume`, { headers: auth(a.token) })
-      expect(r.body).toMatchObject({ status: "active", billedMinutes: 1, balanceFen: 90 })
-      expect(r.body.activeSeconds).toBeLessThan(25)
-    })
-
-    it("pauses for balance instead of going negative, then resumes after a top-up", async () => {
+    it("ends at the last paid minute when the balance runs out, never going negative", async () => {
       const a = await userWith(20)  // two minutes
       const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await rewind(db, id, 150)     // 2.5 minutes active → 3 due, only 2 affordable
+      await rewind(db, id, 150)     // 2.5 minutes in → 3 due, only 2 affordable
       const h = await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })
-      expect(h.body).toMatchObject({ status: "paused_balance", billedMinutes: 2, balanceFen: 0, activeSeconds: 120 })
+      expect(h.body).toMatchObject({ status: "ended", endReason: "balance", billedMinutes: 2, costFen: 20, balanceFen: 0, elapsedSeconds: 120 })
 
-      // The model is refused while paused for balance.
+      // The model is refused once it has ended.
       const ent = await call("GET", "/internal/entitlement", { headers: { ...auth(a.token), "x-internal-token": SECRETS.internalToken } })
       expect(ent.body).toMatchObject({ active: false })
 
+      // After a top-up the user starts a new interview.
       await call("POST", `/admin/users/${a.userId}/topups`, { headers: admin, body: { amountFen: 50, idempotencyKey: "top-2" } })
-      const back = await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })
-      expect(back.body).toMatchObject({ status: "active", billedMinutes: 3, balanceFen: 40 })
+      expect((await call("POST", "/v1/interviews", { headers: auth(a.token) })).body).toMatchObject({ status: "active", billedMinutes: 1, balanceFen: 40 })
     })
 
     it("ending stops billing and returns the final cost", async () => {
@@ -145,7 +128,8 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
       await rewind(db, id, 70)
       const e = await call("POST", `/v1/interviews/${id}/end`, { headers: auth(a.token) })
       expect(e.body).toMatchObject({ status: "ended", billedMinutes: 2, costFen: 20, balanceFen: 80, endReason: "user" })
-      expect((await call("POST", `/v1/interviews/${id}/resume`, { headers: auth(a.token) })).status).toBe(409)
+      // Ending again is harmless and charges nothing.
+      expect((await call("POST", `/v1/interviews/${id}/end`, { headers: auth(a.token) })).body).toMatchObject({ status: "ended", billedMinutes: 2 })
       expect(await balance(a.token)).toBe(80)
     })
 
@@ -158,15 +142,6 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
       expect((rows as any[])[0]).toMatchObject({ status: "ended", end_reason: "heartbeat_timeout", billed_minutes: 1 })
       // The slot is free again.
       expect((await call("POST", "/v1/interviews", { headers: auth(a.token) })).status).toBe(201)
-    })
-
-    it("ends an interview paused for longer than the limit", async () => {
-      const a = await userWith(100)
-      const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await call("POST", `/v1/interviews/${id}/pause`, { headers: auth(a.token) })
-      await db.query("UPDATE interviews SET paused_at = paused_at - INTERVAL 31 MINUTE WHERE id = ?", [id])
-      const h = await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })
-      expect(h.body).toMatchObject({ status: "ended", endReason: "pause_timeout", billedMinutes: 1 })
     })
 
     it("cannot touch another user's interview", async () => {
@@ -195,7 +170,7 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
       expect((await call("GET", "/internal/entitlement", { headers: h })).body).toMatchObject({ active: false })
       const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
       expect((await call("GET", "/internal/entitlement", { headers: h })).body).toMatchObject({ active: true, interviewId: id })
-      await call("POST", `/v1/interviews/${id}/pause`, { headers: auth(a.token) })
+      await call("POST", `/v1/interviews/${id}/end`, { headers: auth(a.token) })
       expect((await call("GET", "/internal/entitlement", { headers: h })).body).toMatchObject({ active: false })
     })
     it("requires the internal token", async () => {

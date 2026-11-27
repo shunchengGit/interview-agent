@@ -44,10 +44,8 @@ export async function rewind(db: Pool, interviewId: number, seconds: number, opt
   await db.query(
     `UPDATE interviews SET
        started_at = started_at - INTERVAL ? SECOND,
-       segment_started_at = segment_started_at - INTERVAL ? SECOND,
-       paused_at = paused_at - INTERVAL ? SECOND,
        last_heartbeat_at = IF(?, last_heartbeat_at - INTERVAL ? SECOND, last_heartbeat_at)
-     WHERE id = ?`, [seconds, seconds, seconds, opts.silent ? 1 : 0, seconds, interviewId])
+     WHERE id = ?`, [seconds, opts.silent ? 1 : 0, seconds, interviewId])
 }
 
 export const SECRETS = { tokenSecret: "t".repeat(40), internalToken: "i".repeat(40), adminToken: "a".repeat(40) }
