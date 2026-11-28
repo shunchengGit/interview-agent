@@ -52,6 +52,22 @@ export function Spinner({ className }: { className?: string }) {
   return <span className={cn("ia-spin inline-block h-3.5 w-3.5 rounded-full border-2 border-[#cad5f5] border-t-[#2f6bf2]", className)} />
 }
 
+/** A boolean setting: a switch with an accessible role, in the app window's palette. */
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (on: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={cn("relative h-6 w-11 flex-none rounded-full transition-colors", checked ? "bg-[#2f6bf2]" : "bg-[#d3d9e3]")}
+    >
+      <span className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-[left]", checked ? "left-[22px]" : "left-0.5")} />
+    </button>
+  )
+}
+
 export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block">

@@ -57,12 +57,24 @@ export type RefineModelId = keyof typeof REFINE_MODELS
 export class AsrModel extends EventEmitter {
   private download: Promise<string> | null = null
 
+  /** Last download percentage reported (null when no download is running). */
+  private lastProgress: number | null = null
+
   constructor(private readonly dir: string, readonly model: ModelSpec = ASR_MODEL) {
     super()
   }
 
   get path(): string {
     return path.join(this.dir, this.model.file)
+  }
+
+  get downloading(): boolean {
+    return this.download !== null
+  }
+
+  /** 0-100 while downloading, null otherwise. */
+  get progress(): number | null {
+    return this.download ? this.lastProgress : null
   }
 
   /** Present and complete (size check; the checksum is verified when downloading). */
@@ -138,6 +150,7 @@ export class AsrModel extends EventEmitter {
         const percent = Math.floor((received / this.model.bytes) * 100)
         if (percent !== lastPercent) {
           lastPercent = percent
+          this.lastProgress = percent
           this.emit("progress", percent)
         }
       }

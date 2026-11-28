@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import type { ApiErrorBody, Me, Session } from "../../../../packages/contract/src/index"
 import type { AccountState } from "../../shared/account"
-import type { SecretBox } from "./ownKey"
+import type { SecretBox } from "./secretBox"
 
 /**
  * Sign-in and the account's balance. Talks to services/api (or services/mock in development).
@@ -74,7 +74,6 @@ export class AccountService extends EventEmitter {
   }
 
   async logout(): Promise<AccountState> {
-    try { if (this.session) await this.authed("POST", "/v1/auth/logout") } catch { /* signing out locally anyway */ }
     this.session = null
     this.clearRefresh()
     this.set({ status: "signed-out", username: null, balanceFen: null, minutesLeft: null, error: null })

@@ -5,7 +5,7 @@ function required(name: string): string {
 }
 
 export interface Config {
-  databaseUrl: string
+  databaseFile: string
   tokenSecret: string
   internalToken: string
   adminToken: string
@@ -20,7 +20,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const tokenSecret = required("TOKEN_SECRET")
     if (tokenSecret.length < 32) throw new Error("TOKEN_SECRET must be at least 32 characters")
     return {
-      databaseUrl: required("DATABASE_URL"),
+      databaseFile: required("DATABASE_FILE"),
       tokenSecret,
       internalToken: required("INTERNAL_TOKEN"),
       adminToken: required("ADMIN_TOKEN"),

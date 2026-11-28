@@ -10,18 +10,17 @@ describe("IPC boundaries", () => {
     expect(trustedFrame(true, null, null)).toBe(false)
   })
   it("preserves user preferences without allowing credential or device replacement", () => {
-    expect(rendererSettingsPatch({ outputLanguage: "ru", suggestions: false, cloud: { token: "attacker" },
-      deviceId: "replacement", ownKey: { baseUrl: "https://example.invalid" }, unexpected: true }))
-      .toEqual({ outputLanguage: "ru", suggestions: false })
+    expect(rendererSettingsPatch({ outputLanguage: "ru", stealth: true, cloud: { token: "attacker" },
+      deviceId: "replacement", unexpected: true }))
+      .toEqual({ outputLanguage: "ru", stealth: true })
   })
   it("rejects malformed patch containers", () => {
     for (const input of [null, false, "text", []]) expect(() => rendererSettingsPatch(input)).toThrow()
   })
   it("rejects non-boolean native preferences before they can be saved", () => {
-    for (const key of ["autoLaunch", "stealth", "suggestions", "keepMeetingsLocal"]) {
+    for (const key of ["autoLaunch", "stealth"]) {
       expect(() => rendererSettingsPatch({ [key]: "yes" })).toThrow("expected a boolean")
     }
     expect(rendererSettingsPatch({ autoLaunch: false })).toEqual({ autoLaunch: false })
-    expect(rendererSettingsPatch({ keepMeetingsLocal: true })).toEqual({ keepMeetingsLocal: true })
   })
 })

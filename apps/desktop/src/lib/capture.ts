@@ -72,8 +72,10 @@ export function useLiveTranscript(session: SessionState): { lines: TranscriptLin
   const [lines, setLines] = useState<TranscriptLine[]>([])
   const [interim, setInterim] = useState<Interim>({})
 
+  // On mount, the utterances already made in this session (the page can remount: compact mode, a setting change).
   useEffect(() => {
-    void api.invoke("session:transcript").then((t) => setLines(t ? [{ text: t, speaker: null, channel: null }] : []))
+    if (session.status === "idle") return
+    void api.invoke("session:segments").then((segs) => setLines(segs.map((s) => ({ text: s.text, speaker: s.speaker, channel: s.channel ?? null }))))
   }, [])
   useEvent("session:transcript", (e) => {
     const side = e.channel ?? "other"

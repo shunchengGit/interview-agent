@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events"
-import { relayIdentity } from "./relayAuth"
 import {
   getLanguage,
   segmentLabel,
@@ -11,21 +10,19 @@ import {
   type TranscriptSegment,
   type Utterance
 } from "../../shared/types"
-import { DeepgramSocket } from "./deepgram"
 import type { AsrModel } from "./asrModel"
 import { LocalAsrSocket, type RefineOptions } from "./localAsr"
 import type { MeetingStore } from "./meetings"
-import type { ReportGenerator } from "./reports"
 import type { SettingsStore } from "./settings"
 import { t } from "../../shared/i18n"
 
 interface Deps {
   settings: SettingsStore
   meetings: MeetingStore
-  reports: ReportGenerator
-  /** The on-device model; without it the session always uses the cloud. */
+  reports: { generate: () => Promise<void>; resumeUnfinished: () => Promise<void> }
+  /** The on-device model. */
   asrModel?: AsrModel
-  /** Whether the account's plan includes cloud transcription (Unlimited); otherwise the setting is ignored. */
+  /** interview-agent: always false (local only). */
   cloudTranscription?: () => boolean
   /** The second pass for a meeting language, when its model is on disk (refine.ts); on-device sessions only. */
   refine?: (language: LanguageCode) => RefineOptions | null
@@ -96,6 +93,11 @@ export class RecordingSession extends EventEmitter {
     return formatTranscript(this.segments)
   }
 
+  /** The finished utterances so far, each with its side (microphone / system audio): for the live view. */
+  transcriptSegments(): TranscriptSegment[] {
+    return this.segments.map((s) => ({ ...s }))
+  }
+
   getLastUtterance(): Utterance | null {
     return this.lastUtterance
   }
@@ -110,7 +112,8 @@ export class RecordingSession extends EventEmitter {
     this.setStatus("connecting")
     try {
       await this.openSocket()
-      this.setStatus("recording")
+      // Keep the engine's stage message (the refine model may still be loading); it clears itself when done.
+      this.setStatus("recording", this.notice)
       // The meeting language may have changed while the engine started (the speech model downloads on first use).
       this.syncEngine()
     } catch (err) {
@@ -158,13 +161,10 @@ export class RecordingSession extends EventEmitter {
     this.setStatus("idle")
 
     if (!meeting) return null
-    // Kept on this computer: no report (it would send the transcript to the AI) and never synced (cloud.ts).
-    const local = this.deps.settings.get().keepMeetingsLocal
-    const saved: Meeting = local ? { ...meeting, status: "completed", localOnly: true } : meeting
+    // interview-agent: every meeting stays on this computer (no cloud sync, no report).
+    const saved: Meeting = { ...meeting, status: "completed", localOnly: true }
     this.deps.meetings.save(saved)
     this.deps.onFinished?.(saved)
-    // Report generation runs in the background; the meeting syncs to the web dashboard when it's done.
-    if (!local) void this.deps.reports.generate(saved.id).catch((err) => console.error("[session] report failed:", err))
     return saved
   }
 
@@ -231,29 +231,33 @@ export class RecordingSession extends EventEmitter {
     const language = getLanguage(settings.audioLanguage)
     // Cloud transcription runs through Meetingly's server and is part of Unlimited: on any other plan (or with
     // only an own key) the session stays on this computer, whatever the setting says.
-    const cloudAllowed = (this.deps.cloudTranscription?.() ?? true) && !(settings.ownKey !== null && !settings.cloud)
-    const local = Boolean(this.deps.asrModel) && (settings.transcriptionEngine === "local" || !cloudAllowed || settings.keepMeetingsLocal)
-    return { language, local, key: `${language.code}:${local ? "local" : "cloud"}` }
+    // interview-agent: always local transcription (cloud was removed).
+    const local = true
+    return { language, local, key: `${language.code}:local` }
   }
 
   private async openSocket(): Promise<void> {
     this.socket?.removeAllListeners()
     this.socket?.close()
-    const { language, local, key } = this.engineChoice()
+    const { language, key } = this.engineChoice()
     const deviceId = this.deps.settings.deviceId()
     const socket: TranscriptionSocket = this.deps.createSocket
       ? this.deps.createSocket(deviceId, language.deepgram)
-      : local
-        ? new LocalAsrSocket({ language: language.asr, model: this.deps.asrModel!, refine: this.deps.refine?.(language.code) ?? null })
-        : new DeepgramSocket({ deviceId, language: language.deepgram, headers: relayIdentity(this.deps.settings) })
+      : new LocalAsrSocket({ language: language.asr, model: this.deps.asrModel!, refine: this.deps.refine?.(language.code) ?? null })
     this.socket = socket
     this.engineKey = key
     this.opening = true
 
     socket.on("transcript", (event: TranscriptEvent) => this.onTranscript(event))
-    socket.on("error", (err: Error) => console.warn(local ? "[asr]" : "[deepgram]", err.message))
+    socket.on("error", (err: Error) => console.warn("[asr]", err.message))
     socket.on("progress", (percent: number) => {
       this.notice = t("Downloading the speech model, {percent}%. This happens once.", { percent })
+      this.emitState()
+    })
+    // What the engine is doing while it starts, shown to the user as is; null when ready.
+    socket.on("stage", (stage: string | null) => {
+      if (this.status === "idle") return
+      this.notice = stage
       this.emitState()
     })
     socket.on("close", (_code: number, _reason: string, byUs: boolean) => {

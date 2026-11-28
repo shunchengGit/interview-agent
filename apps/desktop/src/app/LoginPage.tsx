@@ -20,21 +20,21 @@ export function LoginPage({ account }: { account: AccountState }) {
 
   return (
     <div className="drag grid h-full place-items-center bg-gradient-to-b from-[#dcebfb] via-[#f5f9fe] to-white">
-      <form onSubmit={submit} className="no-drag w-[330px] rounded-2xl bg-white p-7 shadow-[0_10px_40px_rgba(47,107,242,0.12)]">
-        <h1 className="mb-1 text-center text-[22px] font-bold">面试助手</h1>
-        <p className="mb-4 text-center text-[13px] text-[#6f7887]">使用管理员发放的账号登录</p>
-        <label className="mt-3 block text-[13px]">
-          账号
-          <input className={`${inputClass} mt-1.5`} value={username} onChange={(e) => { setUsername(e.target.value); setLocal(null) }}
-            autoFocus autoComplete="username" autoCapitalize="off" spellCheck={false} maxLength={32} />
-        </label>
-        <label className="mt-3 block text-[13px]">
-          密码
-          <input className={`${inputClass} mt-1.5`} type="password" value={password} onChange={(e) => { setPassword(e.target.value); setLocal(null) }}
-            autoComplete="current-password" maxLength={128} />
-        </label>
-        <div className="mt-1.5 min-h-[22px] text-[13px] text-[#d64545]">{error}</div>
-        <Button type="submit" variant="primary" className="w-full py-2.5" disabled={busy}>{busy ? "登录中…" : "登录"}</Button>
+      <form onSubmit={submit} className="no-drag w-[360px] rounded-2xl bg-white p-8 pt-10 shadow-[0_10px_40px_rgba(47,107,242,0.12)]">
+        <h1 className="mb-2 text-center text-[24px] font-bold text-[#1f2733]">面试助手</h1>
+        <p className="mb-6 text-center text-[13px] text-[#6f7887]">使用管理员发放的账号登录</p>
+        <div className="mb-4">
+          <label className="mb-1.5 block text-[13px] font-medium text-[#1f2733]">账号</label>
+          <input className={inputClass} value={username} onChange={(e) => { setUsername(e.target.value); setLocal(null) }}
+            autoFocus autoComplete="username" autoCapitalize="off" spellCheck={false} maxLength={32} placeholder="请输入账号" />
+        </div>
+        <div className="mb-4">
+          <label className="mb-1.5 block text-[13px] font-medium text-[#1f2733]">密码</label>
+          <input className={inputClass} type="password" value={password} onChange={(e) => { setPassword(e.target.value); setLocal(null) }}
+            autoComplete="current-password" maxLength={128} placeholder="请输入密码" />
+        </div>
+        <div className="mb-4 min-h-[22px] text-[13px] text-[#d64545]">{error}</div>
+        <Button type="submit" variant="primary" className="w-full py-2.5 text-[15px]" disabled={busy}>{busy ? "登录中…" : "登录"}</Button>
       </form>
     </div>
   )

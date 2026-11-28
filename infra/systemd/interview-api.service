@@ -1,0 +1,22 @@
+[Unit]
+Description=interview-agent API (accounts, billing, interviews)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/interview-agent/services/api
+EnvironmentFile=/opt/interview-agent/services/api/.env
+ExecStart=/root/.nvm/versions/node/v22.23.4/bin/node --env-file=.env dist/src/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=false
+PrivateTmp=true
+ReadWritePaths=/var/lib/interview-agent /opt/interview-agent/services/api
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

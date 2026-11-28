@@ -83,10 +83,7 @@ export class SettingsStore extends EventEmitter {
     const settings = this.get()
     return {
       ...settings,
-      // The device token never leaves the main process.
-      cloud: settings.cloud ? { ...settings.cloud, token: "" } : null,
-      // Nor does the API key.
-      ownKey: settings.ownKey ? { baseUrl: settings.ownKey.baseUrl, model: settings.ownKey.model, hasKey: Boolean(settings.ownKey.key) } : null,
+      cloud: null,
       version: this.meta.version,
       platform: this.meta.platform,
       uiLocale: this.uiLocale(),
@@ -156,17 +153,13 @@ export function normalize(s: Settings): Settings {
     prompts: prompts.length > 0 ? prompts : [DEFAULT_PROMPT],
     activePromptId,
     shortcuts,
-    cloud: s.cloud && typeof s.cloud.token === "string" && s.cloud.token ? s.cloud : null,
-    ownKey:
-      s.ownKey && typeof s.ownKey.baseUrl === "string" && /^https?:\/\//i.test(s.ownKey.baseUrl) && typeof s.ownKey.model === "string" && s.ownKey.model
-        ? { baseUrl: s.ownKey.baseUrl, model: s.ownKey.model, key: typeof s.ownKey.key === "string" ? s.ownKey.key : "" }
-        : null,
+    cloud: null,
     outputLanguage: LANGUAGES.some((l) => l.code === s.outputLanguage) ? s.outputLanguage : "en",
     audioLanguage: LANGUAGES.some((l) => l.code === s.audioLanguage) ? s.audioLanguage : "en",
     transcriptionEngine: s.transcriptionEngine === "cloud" ? "cloud" : "local",
-    suggestions: s.suggestions !== false,
-    keepMeetingsLocal: s.keepMeetingsLocal === true,
     autoLaunch: s.autoLaunch === true,
-    stealth: s.stealth !== false
+    stealth: s.stealth !== false,
+    // Between 0.3 (still readable over a busy screen) and 1 (solid).
+    opacity: typeof s.opacity === "number" && s.opacity >= 0.3 && s.opacity <= 1 ? s.opacity : 1
   }
 }

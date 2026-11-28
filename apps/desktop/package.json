@@ -1,31 +1,25 @@
 {
-  "name": "meetingly",
-  "productName": "Meetingly",
-  "version": "1.3.1",
-  "description": "Desktop AI meeting assistant: live transcription, hands-free answers, screenshot analysis and meeting reports.",
+  "name": "interview-agent",
+  "productName": "面试助手",
+  "version": "0.1.0",
+  "description": "真实面试实时辅助：本地转写、自动回答、截图分析。",
   "main": "dist-electron/main.js",
   "private": true,
   "license": "Apache-2.0",
-  "author": "Meetingly <support@aiprimetech.io>",
-  "homepage": "https://meetinglyai.com",
-  "repository": "github:iskandaryv/meetingly-ai",
+  "author": "interview-agent",
+  "homepage": "https://interview-agent.app",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "vitest run",
-    "smoke": "node scripts/smoke.mjs",
     "dist": "vite build && electron-builder",
     "dist:win": "vite build && electron-builder --win",
-    "smoke:chat": "node scripts/smoke.mjs chat",
-    "smoke:listen": "node scripts/smoke.mjs listen",
-    "smoke:cloud": "node scripts/smoke.mjs cloud",
-    "fetch:asr": "node scripts/fetch-asr-native.mjs",
-    "smoke:asr": "node scripts/smoke.mjs asr"
+    "fetch:asr": "node scripts/fetch-asr-native.mjs"
   },
   "build": {
-    "appId": "com.aiprimetech.meetingly",
-    "productName": "Meetingly",
+    "appId": "app.interview-agent.desktop",
+    "productName": "面试助手",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -40,6 +34,10 @@
       {
         "from": "build/tray.png",
         "to": "tray.png"
+      },
+      {
+        "from": "build/tray@2x.png",
+        "to": "tray@2x.png"
       }
     ],
     "win": {
@@ -63,8 +61,8 @@
       "installerSidebar": "build/installerSidebar.bmp",
       "uninstallerSidebar": "build/uninstallerSidebar.bmp",
       "installerHeader": "build/installerHeader.bmp",
-      "shortcutName": "Meetingly",
-      "uninstallDisplayName": "Meetingly"
+      "shortcutName": "面试助手",
+      "uninstallDisplayName": "面试助手"
     },
     "mac": {
       "category": "public.app-category.productivity",
@@ -73,15 +71,15 @@
         "zip"
       ],
       "icon": "build/icon-1024.png",
-      "artifactName": "Meetingly-${version}-${arch}.${ext}",
+      "artifactName": "interview-agent-${version}-${arch}.${ext}",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Meetingly transcribes your meetings from the microphone.",
-        "NSAudioCaptureUsageDescription": "Meetingly can transcribe the other side of the call from system audio.",
-        "NSScreenCaptureUsageDescription": "Meetingly can analyze what is on your screen when you ask it to.",
-        "LSUIElement": true
+        "NSMicrophoneUsageDescription": "面试助手需要麦克风来转写你的声音。",
+        "NSAudioCaptureUsageDescription": "面试助手需要采集系统声音来转写面试官的声音。",
+        "NSScreenCaptureUsageDescription": "面试助手需要截屏来分析屏幕上的题目。",
+        "LSUIElement": false
       },
       "extraResources": [
         {
@@ -96,9 +94,9 @@
         "deb"
       ],
       "icon": "build/icon-1024.png",
-      "artifactName": "Meetingly-${version}-${arch}.${ext}",
+      "artifactName": "interview-agent-${version}-${arch}.${ext}",
       "category": "Office",
-      "maintainer": "Meetingly <support@aiprimetech.io>",
+      "maintainer": "interview-agent",
       "extraResources": [
         {
           "from": "vendor/transcribe/linux-${arch}",

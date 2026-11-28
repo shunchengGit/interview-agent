@@ -11,9 +11,10 @@ import { ApiRequestError } from "./account"
 /**
  * One interview = billing + recording + auto-answer, started and stopped together.
  *
- * Order matters for money: billing starts first (so nothing is free), recording second. If recording fails
- * to start, billing is ended at once (only minute 1 is charged). If the server ends billing (balance ran out,
- * connection lost), recording is stopped and the transcript so far is saved.
+ * Order matters for money: recording starts first (loading the speech model can take a while on a cold start, and
+ * that is not interview time), billing second, as soon as the microphone is open. If billing fails to start,
+ * recording is cancelled at once. If the server ends billing (balance ran out, connection lost), recording is
+ * stopped and the transcript so far is saved.
  *
  * Events: "state" (InterviewView), "finished" (Meeting | null)
  */
@@ -29,6 +30,7 @@ interface Deps {
 export class InterviewController extends EventEmitter {
   private setup: InterviewSetup | null = null
   private starting = false
+  private finished: { meetingId: string | null } | null = null
 
   constructor(private readonly deps: Deps) {
     super()
@@ -39,12 +41,13 @@ export class InterviewController extends EventEmitter {
   }
 
   view(): InterviewView {
-    return { setup: this.setup, billing: this.deps.billing.get(), session: this.deps.session.state(), starting: this.starting }
+    return { setup: this.setup, billing: this.deps.billing.get(), session: this.deps.session.state(), starting: this.starting, finished: this.finished }
   }
 
   async start(setup: InterviewSetup): Promise<InterviewView> {
     if (this.starting || this.deps.billing.get().status === "active") return this.view()
     this.starting = true
+    this.finished = null
     this.emitState()
     try {
       this.applyPrompt(setup)
@@ -54,11 +57,14 @@ export class InterviewController extends EventEmitter {
       // Answer questions hands-free; the model decides what is a question ("questions" mode).
       // Chinese interviews: transcribe and answer in Chinese.
       this.deps.settings.update({ autoAnswer: "questions", audioLanguage: "zh", outputLanguage: "zh" })
-      await this.deps.billing.start()
+      // Recording first: loading the speech model can take up to ~20 s on a cold start, and that time is
+      // not the user's interview. Billing starts when the microphone is actually open; if it fails to start,
+      // recording stops again and nothing is charged.
+      await this.deps.session.start()
       try {
-        await this.deps.session.start()
+        await this.deps.billing.start()
       } catch (err) {
-        await this.deps.billing.end()
+        this.deps.session.cancel()
         throw err
       }
       return this.view()
@@ -82,6 +88,7 @@ export class InterviewController extends EventEmitter {
     await this.deps.billing.end()
     this.deps.session.cancel()
     this.setup = null
+    this.finished = null
     this.emitState()
   }
 
@@ -95,6 +102,8 @@ export class InterviewController extends EventEmitter {
         this.deps.meetings.save(meeting)
       }
     }
+    // Recorded in the view so the app window leaves the live page however the end was triggered.
+    this.finished = { meetingId: meeting?.id ?? null }
     this.emit("finished", meeting)
     this.emitState()
     return meeting

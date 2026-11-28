@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify"
-import type { Db } from "./db.js"
+import { tx, type Db } from "./db.js"
 import type { Config } from "./config.js"
 import { ApiError, endInterview, entitlement, heartbeat, startInterview } from "./interviews.js"
 import { createUser, deviceActive, login, logout, me, refresh, topUp } from "./accounts.js"
@@ -50,17 +50,12 @@ export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToke
       properties: { username: { type: "string", minLength: 1, maxLength: 32 }, password: { type: "string", minLength: 1, maxLength: 128 }, device: { type: "string", maxLength: 64 } } } }
   }, async (req) => {
     const b = req.body as { username: string; password: string; device?: string }
-    return login(db, cfg.tokenSecret, b.username.trim(), b.password, req.ip, b.device ?? "")
+    return await login(db, cfg.tokenSecret, b.username.trim(), b.password, req.ip, b.device ?? "")
   })
 
   app.post("/v1/auth/refresh", {
     schema: { body: { type: "object", required: ["refreshToken"], additionalProperties: false, properties: { refreshToken: { type: "string", minLength: 20, maxLength: 128 } } } }
   }, async (req) => refresh(db, cfg.tokenSecret, (req.body as { refreshToken: string }).refreshToken))
-
-  app.post("/v1/auth/logout", { preHandler: requireUser }, async (req) => {
-    await logout(db, uid(req), req.auth!.deviceId)
-    return { ok: true }
-  })
 
   app.get("/v1/me", { preHandler: requireUser }, async (req) => {
     const m = await me(db, uid(req))
@@ -77,6 +72,39 @@ export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToke
     const claims = verifyAccess(bearer(req), cfg.tokenSecret)
     if (!claims || !(await deviceActive(db, claims.sub, claims.dev))) return reply.status(401).send({ error: { code: "unauthorized", message: "unauthorized" } })
     return { userId: claims.sub, ...(await entitlement(db, claims.sub)) }
+  })
+
+  /**
+   * Usage counters the relay pushes every few minutes (and at midnight UTC): cumulative per user for the day.
+   * Keys are "u:<userId>". Cost tracking only — never touches balances.
+   */
+  app.post("/internal/usage", {
+    preHandler: requireSecret(cfg.internalToken, "x-internal-token"),
+    schema: { body: { type: "object", required: ["day", "keys"], additionalProperties: false,
+      properties: { day: { type: "string", maxLength: 10 }, keys: { type: "object" } } } }
+  }, async (req) => {
+    const { day, keys } = req.body as { day: string; keys: Record<string, Record<string, number>> }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ApiError(400, "bad_request", "day must be YYYY-MM-DD")
+    const stmt = db.prepare(
+      `INSERT INTO usage_daily (day, user_id, requests, tokens, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(day, user_id) DO UPDATE SET
+         requests = MAX(requests, excluded.requests),
+         tokens = MAX(tokens, excluded.tokens),
+         updated_at = excluded.updated_at`)
+    const now = new Date().toISOString()
+    let rows = 0
+    tx(db, (c) => {
+      for (const [key, counters] of Object.entries(keys)) {
+        const m = /^u:(\d+)$/.exec(key)
+        if (!m) continue
+        const uid = Number(m[1])
+        const requests = Math.max(0, Math.floor(Number(counters.requests) || 0))
+        const tokens = Math.max(0, Math.floor(Number(counters.tokens) || 0))
+        stmt.run(day, uid, requests, tokens, now)
+        rows++
+      }
+    })
+    return { ok: true, rows }
   })
 
   // ------------------------------------------------------------ admin (temporary shared secret; replace with real admin auth + 2FA)

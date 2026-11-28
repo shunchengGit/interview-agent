@@ -1,0 +1,22 @@
+[Unit]
+Description=interview-agent relay (model gateway)
+After=network-online.target interview-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/interview-agent/services/relay
+EnvironmentFile=/opt/interview-agent/services/relay/.env
+ExecStart=/root/.nvm/versions/node/v22.23.4/bin/node --env-file=.env relay.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=false
+PrivateTmp=true
+ReadWritePaths=/var/lib/interview-agent /opt/interview-agent/services/relay
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1,12 +1,5 @@
 // Types shared by the Electron main process and the renderer.
 
-/** The toolbar and the attached panel (answers, live transcript, settings). The rest is on the web dashboard. */
-/** "app" is interview-agent's main window; "main" (toolbar) and "chat" (panel) are Meetingly's, kept for its smoke tests. */
-export type WindowKind = "main" | "chat" | "app"
-
-/** Tabs of the attached panel (window kind "chat"). */
-export type PanelTab = "answers" | "transcript" | "settings"
-
 export type LanguageCode = "en" | "ar" | "bg" | "zh" | "hr" | "cs" | "da" | "nl" | "et" | "fi" | "fr" | "de" | "hi" | "hu" | "it" | "ja" | "ko" | "no" | "pl" | "pt" | "ro" | "ru" | "sk" | "es" | "sv" | "tr" | "uk" | "vi"
 
 export interface Language {
@@ -132,17 +125,22 @@ export type Shortcuts = Record<ShortcutAction, string>
  * other app while Meetingly runs, so Toggle chat is Ctrl+Shift+C rather than Ctrl+C (which must keep
  * copying everywhere); Ctrl+arrows no longer jump by word elsewhere. Users rebind them on the web dashboard.
  */
+/**
+ * interview-agent's shortcuts: only screenshot and listen are wired to the new app window.
+ * Meetingly's toolbar/panel actions (showToolbar, toggleAll, chat, dashboard, move*) default to
+ * empty (unregistered) — they reference windows that don't exist in the new UI.
+ */
 export const DEFAULT_SHORTCUTS: Shortcuts = {
-  showToolbar: "CommandOrControl+Space",
-  toggleAll: "CommandOrControl+B",
+  showToolbar: "",
+  toggleAll: "",
   listen: "CommandOrControl+L",
-  chat: "CommandOrControl+Shift+C",
-  screenshot: "CommandOrControl+Enter",
-  dashboard: "CommandOrControl+D",
-  moveLeft: "CommandOrControl+Left",
-  moveRight: "CommandOrControl+Right",
-  moveUp: "CommandOrControl+Up",
-  moveDown: "CommandOrControl+Down"
+  chat: "",
+  screenshot: "CommandOrControl+Shift+S",
+  dashboard: "",
+  moveLeft: "",
+  moveRight: "",
+  moveUp: "",
+  moveDown: ""
 }
 
 /** Defaults before the switch to plain Ctrl chords; saved values still equal to these are migrated. */
@@ -188,44 +186,15 @@ export interface Settings {
   audioDeviceId: string
   autoAnswer: AutoAnswerMode
   answerLength: AnswerLength
-  /** Show suggested questions on the left of the panel while listening. */
-  suggestions: boolean
-  /**
-   * Nothing from a meeting leaves this computer: transcription runs here, no report is made and meetings don't sync
-   * to the account (only the .txt in Documents/Meetingly). Answers the user asks for still go to the AI. Not synced.
-   */
-  keepMeetingsLocal: boolean
   stealth: boolean
+  /** Window opacity on its own (the user may want a see-through helper): 0.3 to 1, 1 = solid. */
+  opacity: number
   autoLaunch: boolean
   prompts: Prompt[]
   activePromptId: string | null
   shortcuts: Shortcuts
-  /** Linked account for sync; null when the app runs standalone. */
-  cloud: import("./cloud").CloudAccount | null
-  /** The user's own OpenAI-compatible endpoint; when set, AI requests go there instead of the relay. Never synced. */
-  ownKey: OwnKey | null
-}
-
-export interface OwnKey {
-  /** Base URL of an OpenAI-compatible API, e.g. https://api.openai.com/v1. */
-  baseUrl: string
-  model: string
-  /** Encrypted with the OS keychain; saving a key requires a secure keychain. Empty for local endpoints without keys. */
-  key: string
-}
-
-/** What the renderer sees: never the key itself, only whether one is saved. */
-export interface OwnKeyView {
-  baseUrl: string
-  model: string
-  hasKey: boolean
-}
-
-/** What the own-key form sends. An empty key keeps the saved one (editing only the model), or means none (Ollama). */
-export interface OwnKeyInput {
-  baseUrl: string
-  key: string
-  model?: string
+  /** Linked account for sync; null when the app runs standalone. (Removed: cloud sync was Meetingly's.) */
+  cloud: null
 }
 
 /** One-click endpoints in the own-key form. Ollama runs models on this computer and needs no key. */
@@ -296,24 +265,20 @@ export const DEFAULT_SETTINGS: Settings = {
   // Off until the user turns it on; it needs Pro or Unlimited, or the user's own key (autoAnswerAllowed).
   autoAnswer: "off",
   answerLength: "auto",
-  // Off until turned on (the button left of the panel's close button), so a session can be a plain transcript.
-  suggestions: false,
-  keepMeetingsLocal: false,
   stealth: true,
+  opacity: 1,
   autoLaunch: false,
   prompts: [DEFAULT_PROMPT],
   activePromptId: DEFAULT_PROMPT.id,
   shortcuts: DEFAULT_SHORTCUTS,
-  cloud: null,
-  ownKey: null
+  cloud: null
 }
 
 /** Settings as seen by the renderer, plus resolved facts about the environment. */
-export interface SettingsView extends Omit<Settings, "ownKey"> {
-  ownKey: OwnKeyView | null
+export interface SettingsView extends Settings {
   version: string
   platform: string
-  /** The interface language in use: the system language when Meetingly speaks it, else English. */
+  /** The interface language in use: the system language when the app speaks it, else English. */
   uiLocale: LanguageCode
   /** Shortcuts that could not be registered because another app owns them. */
   shortcutConflicts: ShortcutAction[]
@@ -382,46 +347,6 @@ export interface ChatChunk {
   text: string
 }
 
-/** A question the suggestions rail offers, drawn from the live conversation. */
-export interface Suggestion {
-  id: string
-  text: string
-}
-
-export interface SuggestionsState {
-  /** What the conversation is about right now, a few words; empty until the first run. */
-  topic: string
-  items: Suggestion[]
-  /** A refresh is in flight. */
-  updating: boolean
-}
-
-export type QuickActionId = "say" | "ask" | "recap"
-
-/** Fixed one-click asks under the suggestions: chat shows `label`, the model gets `prompt`. */
-export const QUICK_ACTIONS: { id: QuickActionId; label: string; prompt: string }[] = [
-  {
-    id: "say",
-    label: "What should I say?",
-    prompt: "Based on the conversation so far, what should I say next? Give the exact words to say, ready to say out loud, not advice about what to say."
-  },
-  {
-    id: "ask",
-    label: "Questions to ask",
-    prompt: "Suggest three sharp questions I could ask the other side right now, specific to this conversation."
-  },
-  {
-    id: "recap",
-    label: "Recap so far",
-    prompt: "Recap the conversation so far: what was discussed, what was decided, what is still open."
-  }
-]
-
-/** The rail shows, and the panel is widened for it, only during a session with suggestions on. */
-export function suggestionsVisible(settings: Pick<Settings, "suggestions"> | null, status: SessionStatus): boolean {
-  return Boolean(settings?.suggestions) && status !== "idle"
-}
-
 export interface MeetingSummary {
   title: string
   overview: string
@@ -459,48 +384,10 @@ export interface Meeting {
   updatedAt: number
 }
 
-/** Plans the relay knows. "guest" is the allowance for builds from before accounts. */
-export type PlanName = "guest" | "free" | "lite" | "pro" | "unlimited"
-
-export interface PlanUsage {
-  answers: number
-  vision: number
-  listening: number
-  reports: number
-}
-
-/** The account's plan and today's usage, as the relay counts it. */
-export interface PlanState {
-  /**
-   * signed-out: no account linked (or its sign-in expired); offline: the relay could not be reached;
-   * own-key: answers go to the user's own endpoint, so the relay's plan doesn't apply.
-   */
-  status: "unknown" | "signed-out" | "ok" | "offline" | "own-key"
-  plan?: PlanName
-  used?: PlanUsage
-  limits?: PlanUsage
-  /** When today's counts reset (midnight UTC). */
-  resetAt?: string
-}
-
-/**
- * Hands-free answering is part of Lite, Pro and Unlimited. With the user's own key it always works (the relay isn't
- * involved); signed out, offline or not known yet, it doesn't. Free users press Answer instead.
- */
-export function autoAnswerAllowed(plan: PlanState): boolean {
-  return plan.status === "own-key" || (plan.status === "ok" && (plan.plan === "lite" || plan.plan === "pro" || plan.plan === "unlimited"))
-}
-
 /** What the updater is doing, for the toolbar: installing (the app restarts in a moment), or stuck. */
 export interface UpdateState {
   status: "installing" | "needs-move"
   version?: string
-}
-
-export interface WindowsState {
-  /** The attached panel is visible. */
-  chat: boolean
-  panelTab: PanelTab
 }
 
 export interface ScreenshotResult {

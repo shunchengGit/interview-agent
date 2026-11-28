@@ -1,13 +1,35 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
 dist-electron/
 release/
+
+# Logs
 *.log
+
+# Environment files (keep .env.example)
 .env
 .env.*
 !.env.example
+
+# OS files
 .DS_Store
+._*
+
+# IDE
 .idea/
 .vscode/
 *.local
+
+# Vendor binaries (downloaded, not committed)
 apps/desktop/vendor/transcribe/
+
+# SQLite WAL files
+*.sqlite-wal
+*.sqlite-shm
+
+# Backup files
+*.bak
+*.bak.*

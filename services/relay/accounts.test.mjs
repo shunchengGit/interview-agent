@@ -1,11 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { Accounts } from "./accounts.mjs"
+import { Entitlement } from "./accounts.mjs"
 
 function fakeService(responses) {
   const calls = []
   const fetch = async (url, init) => {
-    calls.push({ url, auth: init.headers.Authorization })
+    calls.push({ url, auth: init.headers.Authorization, internal: init.headers["X-Internal-Token"] })
     const next = responses.shift()
     if (next instanceof Error) throw next
     return { status: next.status, json: async () => next.body }
@@ -13,64 +13,91 @@ function fakeService(responses) {
   return { fetch, calls }
 }
 
-test("a valid token resolves to the user and plan, and is cached", async () => {
+const API = "http://127.0.0.1:9999"
+const TOKEN = "test-internal-token"
+
+test("active interview resolves to userId", async () => {
   let t = 0
-  const svc = fakeService([{ status: 200, body: { userId: "u1", plan: "pro" } }])
-  const a = new Accounts({ fetch: svc.fetch, now: () => t })
-  assert.deepEqual(await a.resolve("tok"), { ok: true, userId: "u1", plan: "pro" })
-  assert.deepEqual(await a.resolve("tok"), { ok: true, userId: "u1", plan: "pro" })
+  const svc = fakeService([{ status: 200, body: { userId: 42, active: true, interviewId: 7 } }])
+  const e = new Entitlement({ baseUrl: API, internalToken: TOKEN, fetch: svc.fetch, now: () => t })
+  const result = await e.resolve("tok")
+  assert.deepEqual(result, { ok: true, userId: "42", interviewId: 7 })
+  // Cached: second call within TTL does not hit the api
+  await e.resolve("tok")
   assert.equal(svc.calls.length, 1)
-  assert.equal(svc.calls[0].auth, "tok")
-  assert.match(svc.calls[0].url, /\/api\/meetingly\/entitlement$/)
+  assert.equal(svc.calls[0].auth, "Bearer tok")
+  assert.equal(svc.calls[0].internal, TOKEN)
+  assert.match(svc.calls[0].url, /\/internal\/entitlement$/)
 })
 
-test("an unknown plan value is treated as free", async () => {
-  const svc = fakeService([{ status: 200, body: { userId: "u1", plan: "platinum" } }])
-  assert.equal((await new Accounts({ fetch: svc.fetch }).resolve("tok")).plan, "free")
+test("inactive (no interview / balance exhausted) returns no_active_interview", async () => {
+  const svc = fakeService([{ status: 200, body: { userId: 42, active: false, interviewId: null } }])
+  const e = new Entitlement({ baseUrl: API, internalToken: TOKEN, fetch: svc.fetch })
+  const result = await e.resolve("tok")
+  assert.equal(result.ok, false)
+  assert.equal(result.code, "no_active_interview")
 })
 
-test("Unlimited comes through as its own plan", async () => {
-  const svc = fakeService([{ status: 200, body: { userId: "u1", plan: "unlimited" } }])
-  assert.equal((await new Accounts({ fetch: svc.fetch }).resolve("tok")).plan, "unlimited")
+test("401 from api means unauthorized (token expired)", async () => {
+  const svc = fakeService([{ status: 401, body: {} }])
+  const e = new Entitlement({ baseUrl: API, internalToken: TOKEN, fetch: svc.fetch })
+  const result = await e.resolve("bad-tok")
+  assert.equal(result.ok, false)
+  assert.equal(result.code, "unauthorized")
 })
 
-test("a rejected token is not ok, and is cached briefly", async () => {
+test("cached positive result expires after TTL", async () => {
   let t = 0
-  const svc = fakeService([{ status: 401, body: {} }, { status: 200, body: { userId: "u1", plan: "free" } }])
-  const a = new Accounts({ fetch: svc.fetch, now: () => t, errorTtlMs: 30_000 })
-  assert.deepEqual(await a.resolve("bad"), { ok: false })
-  assert.deepEqual(await a.resolve("bad"), { ok: false })
-  assert.equal(svc.calls.length, 1)
+  const svc = fakeService([
+    { status: 200, body: { userId: 1, active: true, interviewId: 1 } },
+    { status: 200, body: { userId: 1, active: false, interviewId: null } }
+  ])
+  const e = new Entitlement({ baseUrl: API, internalToken: TOKEN, fetch: svc.fetch, now: () => t, ttlMs: 30_000 })
+  assert.equal((await e.resolve("tok")).ok, true)
   t += 31_000
-  assert.equal((await a.resolve("bad")).ok, true) // looked up again after the short error cache
+  assert.equal((await e.resolve("tok")).ok, false)
+  assert.equal(svc.calls.length, 2)
 })
 
-test("the plan is looked up again after the cache expires (upgrades show up)", async () => {
+test("refusals are cached briefly (errorTtlMs)", async () => {
   let t = 0
-  const svc = fakeService([{ status: 200, body: { userId: "u1", plan: "free" } }, { status: 200, body: { userId: "u1", plan: "pro" } }])
-  const a = new Accounts({ fetch: svc.fetch, now: () => t, ttlMs: 300_000 })
-  assert.equal((await a.resolve("tok")).plan, "free")
-  t += 301_000
-  assert.equal((await a.resolve("tok")).plan, "pro")
+  const svc = fakeService([
+    { status: 401, body: {} },
+    { status: 200, body: { userId: 1, active: true, interviewId: 1 } }
+  ])
+  const e = new Entitlement({ baseUrl: API, internalToken: TOKEN, fetch: svc.fetch, now: () => t, errorTtlMs: 2_000 })
+  await e.resolve("bad")
+  await e.resolve("bad")
+  assert.equal(svc.calls.length, 1)
+  t += 2_001
+  assert.equal((await e.resolve("bad")).ok, true)
 })
 
-test("when the account service is down, a stale answer is used; with nothing cached it throws", async () => {
+test("stale positive used during api outage; throws when nothing cached", async () => {
   let t = 0
-  const svc = fakeService([{ status: 200, body: { userId: "u1", plan: "pro" } }, new Error("ECONNREFUSED"), new Error("ECONNREFUSED")])
-  const a = new Accounts({ fetch: svc.fetch, now: () => t, ttlMs: 1000 })
-  await a.resolve("tok")
-  t += 5000
-  assert.equal((await a.resolve("tok")).plan, "pro")
-  await assert.rejects(() => a.resolve("other"))
+  const svc = fakeService([
+    { status: 200, body: { userId: 1, active: true, interviewId: 1 } },
+    new Error("ECONNREFUSED"),
+    new Error("ECONNREFUSED")
+  ])
+  const e = new Entitlement({ baseUrl: API, internalToken: TOKEN, fetch: svc.fetch, now: () => t, ttlMs: 1000, staleTtlMs: 5000 })
+  await e.resolve("tok")
+  t += 2000
+  assert.equal((await e.resolve("tok")).ok, true) // stale positive
+  await assert.rejects(() => e.resolve("other"))
 })
 
-test("stale authorization cannot remain valid indefinitely during an outage", async () => {
+test("stale positive does not outlast staleTtlMs", async () => {
   let t = 0
-  const svc = fakeService([{ status: 200, body: { userId: "u1", plan: "pro" } }, new Error("offline"), { status: 503 }])
-  const a = new Accounts({ fetch: svc.fetch, now: () => t, ttlMs: 1000, staleTtlMs: 1000 })
-  await a.resolve("tok")
+  const svc = fakeService([
+    { status: 200, body: { userId: 1, active: true, interviewId: 1 } },
+    new Error("offline"),
+    new Error("offline")
+  ])
+  const e = new Entitlement({ baseUrl: API, internalToken: TOKEN, fetch: svc.fetch, now: () => t, ttlMs: 1000, staleTtlMs: 1000 })
+  await e.resolve("tok")
   t = 1500
-  assert.equal((await a.resolve("tok")).plan, "pro")
+  assert.equal((await e.resolve("tok")).ok, true)
   t = 2001
-  await assert.rejects(() => a.resolve("tok"))
+  await assert.rejects(() => e.resolve("tok"))
 })
