@@ -63,11 +63,12 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
   useEvent("chat:busy", setBusy)
   useEffect(() => { transcriptEnd.current?.scrollIntoView({ block: "end" }) }, [lines, interim])
 
-  // The server ended it (balance ran out, connection lost): leave the page with what was heard.
-  const serverEnded = view.billing.status === "ended" && view.billing.endReason !== "user"
+  // The interview ended some other way than this page's button (the menu bar's "结束面试", or the server:
+  // balance ran out, connection lost): leave the page the same way the button would, with the saved meeting.
+  const endedElsewhere = view.finished !== null && !confirmEnd
   useEffect(() => {
-    if (serverEnded && view.session.status === "idle") onEnded(null)
-  }, [serverEnded, view.session.status, onEnded])
+    if (endedElsewhere && view.session.status === "idle") onEnded(view.finished!.meetingId)
+  }, [endedElsewhere, view.session.status, onEnded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const screenshot = async () => {
     setShotError(null)
@@ -85,22 +86,24 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
   const end = async () => {
     setEnding(true)
     try {
-      const meeting = await api.invoke("interview:end")
-      onEnded(meeting?.id ?? null)
-    } finally {
-      setEnding(false); setConfirmEnd(false)
+      // The page change happens in the effect on view.finished (set by the controller), like every other way
+      // an interview ends; here the dialog just closes.
+      await api.invoke("interview:end")
+    } catch {
+      setEnding(false)
     }
   }
+  useEffect(() => { if (view.finished) { setEnding(false); setConfirmEnd(false) } }, [view.finished])
 
   const fontSize = settings?.answerLength === "short" ? 17 : 18
   const recording = view.session.status === "recording"
   const connecting = view.session.status === "connecting" || view.starting
-  const status = view.session.notice ?? (captureError ? `音频采集失败：${captureError}` : connecting ? "正在准备转写…" : busy ? "正在回答…" : "正在聆听，问题结束后自动回答")
+  const status = view.session.notice ?? (captureError ? `音频采集失败：${captureError}` : connecting ? "正在准备语音识别…" : busy ? "正在回答…" : "正在聆听，问题结束后自动回答")
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="drag flex flex-none items-center gap-3.5 border-b border-[#e3e7ee] py-3 pl-5 pr-4 text-[13px]">
-        <span className={cn("inline-block h-2 w-2 rounded-full", recording ? "ia-blink bg-[#d64545]" : "bg-[#aaa]")} />
+        <span className={cn("inline-block h-2 w-2 rounded-full", recording ? "ia-blink bg-[#d64545]" : connecting ? "ia-blink bg-[#e0a020]" : "bg-[#aaa]")} />
         <b className="min-w-0 truncate">{view.setup?.role ?? "面试"}</b>
         <span className="tabular-nums text-[#6f7887]">{clock(elapsed)}</span>
         {!compact && <span className="text-[#6f7887]">已扣 {money(view.billing.costFen)} · 余额 {money(view.billing.balanceFen)}</span>}
@@ -112,7 +115,8 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
       <div className={cn("grid min-h-0 flex-1", compact ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_400px]")}>
         {!compact && (
           <div className="scroll selectable flex flex-col gap-2.5 border-r border-[#e3e7ee] px-5 py-4">
-            {lines.length === 0 && !interim.them && !interim.you && <div className="m-auto text-center text-[#6f7887]">{connecting ? "正在准备转写…" : "等待面试官说话…"}</div>}
+            {connecting && <Preparing stage={status} />}
+            {lines.length === 0 && !interim.them && !interim.you && !connecting && <div className="m-auto text-center text-[#6f7887]">等待面试官说话…</div>}
             {lines.map((l, i) => <Bubble key={i} who={l.channel === "you" ? "me" : "hr"} text={l.text} />)}
             {interim.them && <Bubble who="hr" text={interim.them} live />}
             {interim.you && <Bubble who="me" text={interim.you} live />}
@@ -131,7 +135,7 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
           </div>
           <div className="flex flex-none items-center gap-2 border-t border-[#e3e7ee] px-4 py-3">
             <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#6f7887]">
-              <span className={cn("h-2 w-2 flex-none rounded-full", connecting ? "bg-[#c3c9d2]" : busy ? "ia-blink bg-[#2f6bf2]" : "ia-blink bg-[#259552]")} />
+              <span className={cn("h-2 w-2 flex-none rounded-full", connecting ? "ia-blink bg-[#e0a020]" : busy ? "ia-blink bg-[#2f6bf2]" : "ia-blink bg-[#259552]")} />
               <span className="truncate">{shotError ?? status}</span>
             </span>
             <Button onClick={() => void screenshot()} disabled={!recording || busy} title="截取屏幕并直接回答（⌘ + ⇧ + S）">
@@ -150,6 +154,21 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
           已进行 {clock(elapsed)}，共扣费 {money(view.billing.costFen)}。结束后停止计费，面试记录保存在这台电脑上。
         </Modal>
       )}
+    </div>
+  )
+}
+
+/** Shown in the transcript column while the speech engine loads: what it is doing, and that billing has not started. */
+function Preparing({ stage }: { stage: string }) {
+  return (
+    <div className="m-auto flex flex-col items-center gap-3 px-6 py-8 text-center">
+      <span className="ia-spin inline-block h-7 w-7 rounded-full border-[3px] border-[#dbe3f5] border-t-[#2f6bf2]" />
+      <div>
+        <div className="text-[15px] font-semibold text-[#1f2733]">{stage || "正在准备语音识别…"}</div>
+        <div className="mt-1.5 text-[13px] leading-relaxed text-[#6f7887]">
+          首次启动需要加载本地模型，可能需要十几秒。<br />准备好后自动开始录音和计时，准备期间不扣费。
+        </div>
+      </div>
     </div>
   )
 }

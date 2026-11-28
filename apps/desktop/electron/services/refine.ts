@@ -26,6 +26,13 @@ export class RefineModels {
     this.models = Object.fromEntries(Object.entries(REFINE_MODELS).map(([id, spec]) => [id, new AsrModel(dir, spec)])) as Record<RefineModelId, AsrModel>
   }
 
+  /** Is the second-pass model for this language usable now? "none" when the language has no second pass. */
+  statusFor(code: LanguageCode): "ready" | "missing" | "none" {
+    const id = REFINE_BY_LANGUAGE[code]
+    if (!id || process.env.MEETINGLY_REFINE === "0") return "none"
+    return this.models[id].isReady() ? "ready" : "missing"
+  }
+
   /** The second pass for a meeting language when its model is on disk; otherwise null, and the download starts. */
   forLanguage(code: LanguageCode): RefineOptions | null {
     const id = REFINE_BY_LANGUAGE[code]

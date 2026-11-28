@@ -1,39 +1,27 @@
-import { app, desktopCapturer, safeStorage, session as electronSession, shell } from "electron"
+import { app, desktopCapturer, Menu, session as electronSession, shell } from "electron"
 import fs from "node:fs"
 import path from "node:path"
-import { openOwnKeyForm, registerIpc } from "./ipc"
+import { registerIpc } from "./ipc"
 import { Logger, type LogLevel } from "./services/logger"
 import { captureScreen } from "./services/capture"
 import { ChatService } from "./services/chat"
-import { CloudSync } from "./services/cloud"
 import { Llm } from "./services/llm"
 import { MeetingStore } from "./services/meetings"
-import { ReportGenerator } from "./services/reports"
 import { RecordingSession } from "./services/session"
 import { AsrModel } from "./services/asrModel"
 import { RefineModels } from "./services/refine"
 import { SettingsStore } from "./services/settings"
 import { TranscriptAutosave } from "./services/transcriptFiles"
 import { setLocale } from "../shared/i18n"
-import { SuggestionService } from "./services/suggestions"
-import { PlanService } from "./services/plan"
-import { OwnKeyService } from "./services/ownKey"
-import { keychainBox, sealLegacyOwnKey } from "./services/secretBox"
+import { keychainBox } from "./services/secretBox"
 import { ShortcutManager } from "./shortcuts"
-import { createTray } from "./tray"
-import { WindowManager } from "./windows/WindowManager"
+import { MenuBar } from "./menuBar"
 import { AppWindow } from "./windows/AppWindow"
 import { AccountService, DEFAULT_API_URL } from "./services/account"
 import { BillingService } from "./services/billing"
 import { InterviewController } from "./services/interview"
 import { registerAppIpc } from "./ipc/app"
 import { ScriptedAsrSocket } from "./services/scriptedAsr"
-import { runRefineSmoke, runSmokeTest } from "./smoke"
-import { startAutoUpdates } from "./updater"
-
-// Smoke runs use their own profile so they neither collide with a running install
-// (single-instance lock) nor touch its settings and meetings.
-if (process.env.IGPT_SMOKE) app.setPath("userData", path.join(app.getPath("temp"), "igpt-smoke"))
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -46,8 +34,15 @@ function bootstrap(): void {
   process.on("uncaughtException", (err) => console.error("[main] uncaught:", err))
   process.on("unhandledRejection", (reason) => console.error("[main] unhandled rejection:", reason))
 
-
   const userData = app.getPath("userData")
+  // Read .env from userData (written by scripts/start-dev.sh or manually) so a packaged app launched from
+  // Finder can still point at a local relay without inheriting shell env vars.
+  try {
+    for (const line of fs.readFileSync(path.join(userData, ".env"), "utf8").split("\n")) {
+      const m = line.match(/^(\w+)=(.*)$/)
+      if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+    }
+  } catch { /* no .env, fine */ }
   const logger = new Logger(path.join(userData, "logs", "meetingly.log"), (process.env.IGPT_LOG_LEVEL as LogLevel) || "info")
   captureConsole(logger)
   logger.info("app", "starting", { version: app.getVersion(), platform: process.platform, electron: process.versions.electron, packaged: app.isPackaged })
@@ -55,47 +50,35 @@ function bootstrap(): void {
   const settings = new SettingsStore(path.join(userData, "settings.json"), {
     version: app.getVersion(),
     platform: process.platform,
-    // Smoke runs can render another interface language (IGPT_SMOKE_LOCALE=ru) to check that the labels fit.
-    locale: (process.env.IGPT_SMOKE && process.env.IGPT_SMOKE_LOCALE) || app.getLocale()
+    locale: app.getLocale()
   })
   setLocale(settings.uiLocale())
-  const box = keychainBox(safeStorage)
-  // interview-agent: one server for accounts and billing (services/api, or services/mock in development).
-  // The relay lives at the same address in development; IA_RELAY_URL overrides it.
+  const box = keychainBox()
   const apiUrl = (process.env.IA_API_URL || DEFAULT_API_URL).replace(/\/+$/, "")
   const account = new AccountService({ apiUrl, file: path.join(userData, "session.bin"), box, deviceLabel: `${process.platform} ${app.getVersion()}` })
   const billing = new BillingService(account)
-  const llm = new Llm(settings, process.env.IA_RELAY_URL || apiUrl, box, () => account.accessToken())
+  const llm = new Llm(settings, process.env.IA_RELAY_URL || apiUrl, () => account.accessToken())
   const meetings = new MeetingStore(path.join(userData, "meetings.json"))
-  const reports = new ReportGenerator({ llm, meetings, settings })
   const modelDir = process.env.MEETINGLY_MODEL_DIR || path.join(userData, "models")
   const asrModel = new AsrModel(modelDir)
-  // The second pass: a more accurate model writes each finished utterance again (refine.ts).
   const refineModels = new RefineModels(modelDir)
-  // Cloud transcription is part of Unlimited; every other plan transcribes on this computer.
-  // Each session is also a .txt in Documents/Meetingly (a temp folder for smoke runs): readable without an account.
-  const transcriptDir = process.env.IGPT_SMOKE ? path.join(userData, "transcripts") : path.join(app.getPath("documents"), "Meetingly")
+  const transcriptDir = path.join(app.getPath("documents"), "Meetingly")
   let lastTranscript: string | null = null
-  // While listening, the transcript so far is saved every minute into the file Finish completes.
   const autosave = new TranscriptAutosave(transcriptDir, () => session.draft())
   const openTranscripts = () => {
     fs.mkdirSync(transcriptDir, { recursive: true })
     void shell.openPath(transcriptDir)
   }
-  // After Finish without an account: the file manager opens with the new .txt selected.
   const transcripts = {
     reveal: () => (lastTranscript && fs.existsSync(lastTranscript) ? shell.showItemInFolder(lastTranscript) : openTranscripts())
   }
   const session = new RecordingSession({
     settings,
     meetings,
-    // No meeting reports in interview-agent: they would call the model after billing has stopped.
-    reports: { generate: async () => {}, resumeUnfinished: async () => {} } as unknown as ReportGenerator,
+    reports: { generate: async () => {}, resumeUnfinished: async () => {} } as any,
     asrModel,
     refine: (language) => refineModels.forLanguage(language),
-    // interview-agent transcribes on this computer only (cloud transcription was removed).
     cloudTranscription: () => false,
-    // IA_FAKE_ASR=1 (development, unpackaged only): a scripted interview instead of listening.
     ...(process.env.IA_FAKE_ASR && !app.isPackaged ? { createSocket: () => new ScriptedAsrSocket() } : {}),
     onFinished: (meeting) => {
       try {
@@ -105,49 +88,58 @@ function bootstrap(): void {
         logger.warn("session", `could not save the transcript file: ${(err as Error).message}`)
       }
     },
-    // Discard keeps nothing, including the minute-by-minute copy.
     onDiscarded: () => autosave.discard()
   })
   setInterval(() => {
-    try {
-      autosave.save()
-    } catch (err) {
-      logger.warn("session", `could not save the transcript so far: ${(err as Error).message}`)
-    }
+    try { autosave.save() }
+    catch (err) { logger.warn("session", `could not save the transcript so far: ${(err as Error).message}`) }
   }, 60_000)
-  const windows = new WindowManager(path.join(__dirname, "preload.js"))
-  const appWindow = new AppWindow(path.join(__dirname, "preload.js"), (contents) => windows.emit("created", "app", contents))
+
+  const appWindow = new AppWindow(path.join(__dirname, "preload.js"))
   const chat = new ChatService({
     settings,
     llm,
     session,
     capture: captureScreen,
-    hideForCapture: () => windows.hideForCapture(),
-    // interview-agent has no plans: every signed-in user answers hands-free (the relay only allows it mid-interview).
+    // interview-agent: the app window is content-protected, no need to hide for capture.
+    hideForCapture: () => () => {},
     canAutoAnswer: () => account.get().status === "signed-in"
   })
-  const suggestions = new SuggestionService({ settings, llm, session, chat })
   const interview = new InterviewController({ billing, session, chat, settings, meetings })
 
-  const cloud = new CloudSync({
-    settings,
-    meetings,
-    appVersion: app.getVersion(),
-    // Smoke runs must never pop a browser on the desktop.
-    openExternal: process.env.IGPT_SMOKE ? async () => {} : (url) => shell.openExternal(url),
-    cloudUrl: process.env.IGPT_CLOUD_URL || undefined
+  const shortcuts = new ShortcutManager({ settings, session, chat, showApp: () => appWindow.show() })
+  const menuBar = new MenuBar({
+    show: (page) => { appWindow.show(); if (page) appWindow.send("app:navigate", { page: page.name, id: "id" in page ? page.id : undefined }) },
+    toggleWindow: () => appWindow.toggle(),
+    endInterview: () => void interview.end().catch(() => {}),
+    screenshot: () => void chat.screenshot().catch(() => {}),
+    openLogs: () => shell.showItemInFolder(logger.file)
   })
-  const shortcuts = new ShortcutManager({ settings, windows, session, chat, openWeb: () => void cloud.openWeb() })
-  cloud.on("state", (s) => logger.info("cloud", `status ${s.status}`, { email: s.email, error: s.error }))
-  const plan = new PlanService({ settings })
-  const ownKey = new OwnKeyService({ settings, box })
-  plan.on("state", (s) => logger.info("plan", `${s.status} ${s.plan ?? ""}`, { answers: s.used?.answers, limit: s.limits?.answers }))
+
+  /** The menu bar shows the running interview's role; keep it in step with billing and session state. */
+  const syncMenuBar = () => {
+    const b = billing.get()
+    const active = b.status === "active" || interview.view().starting
+    if (!active) { menuBar.setInterview(null); return }
+    menuBar.setInterview({
+      role: interview.view().setup?.role ?? "面试",
+      elapsed: billing.liveElapsedSeconds(),
+      recording: session.state().status === "recording"
+    })
+  }
+  billing.on("state", syncMenuBar)
+  interview.on("state", syncMenuBar)
+  session.on("state", syncMenuBar)
+  const syncMenuMeetings = () => menuBar.setMeetings(meetings.list())
+  meetings.on("changed", syncMenuMeetings)
+  meetings.on("changed-quiet", syncMenuMeetings)
 
   let lastShortcuts = JSON.stringify(settings.get().shortcuts)
   const applySettings = () => {
     const s = settings.get()
     setLocale(settings.uiLocale())
-    windows.setStealth(s.stealth)
+    appWindow.setStealth(s.stealth)
+    appWindow.setOpacity(s.opacity)
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: s.autoLaunch })
     const serialized = JSON.stringify(s.shortcuts)
     if (serialized !== lastShortcuts) {
@@ -157,93 +149,48 @@ function bootstrap(): void {
   }
 
   app.whenReady().then(() => {
-    // The second pass, end to end on recordings: no windows, nothing on screen (smoke.ts).
-    if (process.env.IGPT_SMOKE === "refine") return void runRefineSmoke({ asrModel, refineModels })
-    try {
-      sealLegacyOwnKey(settings, box)
-    } catch {
-      logger.warn("settings", "The existing API key needs an available OS keychain; the saved setting was retained.")
-    }
-    // Meetingly hid the Dock icon (toolbar app); interview-agent is a normal windowed app.
-    if (process.platform === "darwin" && process.env.IGPT_SMOKE) app.dock?.hide()
     installSystemAudioHandler()
-    registerIpc({ settings, windows, session, chat, suggestions, meetings, reports, logger, cloud, plan, ownKey, transcripts, appWindow })
+    installAppMenu(appWindow)
+    registerIpc({ settings, session, chat, meetings, logger, transcripts, appWindow, asrModel, refineModels })
     registerAppIpc({ appWindow, account, billing, interview, meetings, apiUrl })
-    // interview-agent never hides its window from screen capture.
-    if (settings.get().stealth) settings.update({ stealth: false })
-    instrument({ logger, settings, session, chat, windows })
+    instrument({ logger, settings, session, chat, appWindow })
     applySettings()
     settings.onChange(applySettings)
-    // A new meeting language applies at once, mid-session too.
     settings.onChange(() => session.syncEngine())
-    // A meeting left mid-report by a crash or a quit would sit on "processing" forever.
-    if (process.env.IGPT_SMOKE) void reports.resumeUnfinished()
-    // interview-agent replaces Meetingly's account sync, plans and toolbar with its own window and account.
-    void account.restore().then((s) => logger.info("account", `restore ${s.status}`))
-    if (process.env.IGPT_SMOKE) {
-      void cloud.start().catch((err) => logger.warn("cloud", "start failed", err))
-      windows.createMain()
-    } else {
-      appWindow.show()
-      // IA_SNAPSHOT=<dir>: development check. Drives the app window through IA_SNAPSHOT_SCRIPT (JavaScript run in the
-      // renderer, which may call window.__snap(name)) and saves each capture as <dir>/<name>.png, then quits.
-      if (process.env.IA_SNAPSHOT && !app.isPackaged) void runSnapshots(appWindow, process.env.IA_SNAPSHOT, process.env.IA_SNAPSHOT_SCRIPT ?? "")
-    }
-    createTray(windows, settings, {
-      openWeb: (page) => void cloud.openWeb(page),
-      openLogs: () => shell.showItemInFolder(logger.file),
-      openTranscripts,
-      ownKey: () => openOwnKeyForm(windows)
+    void account.restore().then(async (s) => {
+      logger.info("account", `restore ${s.status}`)
+      // An interview the server still counts as open (quit mid-interview, a crash) is ended now, so the next
+      // one can start. Nothing is charged beyond the minute it stopped hearing from us.
+      if (s.status === "signed-in") {
+        const me = await account.refreshMe().catch(() => null)
+        if (me?.openInterview?.status === "active") {
+          await billing.closeStale().catch(() => {})
+          appWindow.send("app:toast", "检测到上次未结束的面试，已自动结束")
+        }
+      }
     })
+    appWindow.show()
+    if (process.env.IA_SNAPSHOT && !app.isPackaged) void runSnapshots(appWindow, process.env.IA_SNAPSHOT, process.env.IA_SNAPSHOT_SCRIPT ?? "")
     shortcuts.register()
-    if (!process.env.IGPT_SMOKE) {
-      startAutoUpdates({
-        logger,
-        isBusy: () => session.state().status !== "idle",
-        onState: (state) => windows.broadcast("update:state", state)
-      })
-    }
-    // The meeting language's second-pass model comes after the live one (which the first Listen needs), and again
-    // whenever the meeting language changes.
+    menuBar.start()
+    syncMenuBar()
+    syncMenuMeetings()
+
     const prefetchRefine = () => {
       const s = settings.get()
-      // Cloud transcription is Unlimited only: on any other plan the session runs on this computer anyway.
-      const onDevice = s.transcriptionEngine === "local" || s.keepMeetingsLocal || plan.getState().plan !== "unlimited"
-      if (onDevice && asrModel.isReady() && !process.env.IGPT_SMOKE) refineModels.prefetch(s.audioLanguage)
+      if (s.transcriptionEngine === "local" && asrModel.isReady()) refineModels.prefetch(s.audioLanguage)
     }
     settings.onChange(prefetchRefine)
-    // Fetch the on-device speech model in the background so the first Listen does not wait for it.
-    if (settings.get().transcriptionEngine === "local" && !asrModel.isReady() && !process.env.IGPT_SMOKE) {
+    if (settings.get().transcriptionEngine === "local" && !asrModel.isReady()) {
       let last = -10
       asrModel.on("progress", (p: number) => {
-        if (p >= last + 10) {
-          last = p
-          logger.info("asr", `model download ${p}%`)
-        }
+        if (p >= last + 10) { last = p; logger.info("asr", `model download ${p}%`) }
       })
-      void asrModel.ensure().then(
-        () => {
-          logger.info("asr", "model ready")
-          prefetchRefine()
-        },
-        (err) => logger.warn("asr", "model download failed", err)
-      )
+      void asrModel.ensure().then(() => { logger.info("asr", "model ready"); prefetchRefine() },
+        (err) => logger.warn("asr", "model download failed", err))
     } else {
       prefetchRefine()
     }
-
-    // MEETINGLY_AUTOSTART=listen opens the live transcript and starts recording once the windows are up
-    // (manual testing; the user stops it from the toolbar).
-    if (process.env.MEETINGLY_AUTOSTART === "listen" && !process.env.IGPT_SMOKE) {
-      setTimeout(() => {
-        windows.showPanel("transcript")
-        session.start().then(
-          () => logger.info("app", "autostart: recording"),
-          (err) => logger.warn("app", "autostart failed", err)
-        )
-      }, 2500)
-    }
-    if (process.env.IGPT_SMOKE) void runSmokeTest(process.env.IGPT_SMOKE, { windows, chat, session, settings, cloud, meetings, asrModel })
   })
 
   app.on("second-instance", () => appWindow.show())
@@ -255,14 +202,11 @@ function bootstrap(): void {
   app.on("will-quit", () => {
     logger.info("app", "quitting")
     shortcuts.unregister()
-    // Quitting mid-session saves it like Finish: the meeting and its .txt now, the report on the next start
-    // (reports.resumeUnfinished). Smoke runs end with a quit and must leave nothing behind.
-    if (process.env.IGPT_SMOKE) session.cancel()
-    else void interview.end()
+    void interview.end()
   })
 }
 
-/** Development only: screenshots of the app window for visual checks (see IA_SNAPSHOT above). */
+/** Development only: screenshots of the app window for visual checks. */
 async function runSnapshots(appWindow: AppWindow, dir: string, script: string): Promise<void> {
   const { ipcMain } = await import("electron")
   fs.mkdirSync(dir, { recursive: true })
@@ -276,7 +220,6 @@ async function runSnapshots(appWindow: AppWindow, dir: string, script: string): 
     return true
   })
   try {
-    // The script's last value must be JSON-serializable (or nothing): wrap it so it always is.
     const result = await win.webContents.executeJavaScript(`(async () => { const __snap = (n) => window.__iaSnap(n); const out = await (async () => { ${script} })(); return JSON.stringify(out ?? null) })()`)
     console.log("[snapshot] done", result)
   } catch (err) {
@@ -286,7 +229,6 @@ async function runSnapshots(appWindow: AppWindow, dir: string, script: string): 
   app.exit(0)
 }
 
-/** Everything already written with console.* lands in the log file too. */
 function captureConsole(logger: Logger): void {
   const scopeOf = (args: unknown[]): { scope: string; message: string } => {
     const first = typeof args[0] === "string" ? args[0] : ""
@@ -310,11 +252,10 @@ interface InstrumentDeps {
   settings: SettingsStore
   session: RecordingSession
   chat: ChatService
-  windows: WindowManager
+  appWindow: AppWindow
 }
 
-/** Log the lifecycle events that matter when diagnosing a session afterwards. */
-function instrument({ logger, settings, session, chat, windows }: InstrumentDeps): void {
+function instrument({ logger, settings, session, chat, appWindow }: InstrumentDeps): void {
   let lastStatus = ""
   session.on("state", (state) => {
     if (state.status === lastStatus) return
@@ -341,36 +282,23 @@ function instrument({ logger, settings, session, chat, windows }: InstrumentDeps
     })
   )
 
-  // Renderer console output (audio capture warnings live there) goes to the same file.
-  const attach = (kind: string, contents: Electron.WebContents) => {
-    contents.on("console-message", (event) => {
+  const win = appWindow.get()
+  if (win) {
+    win.webContents.on("console-message", (event) => {
       const line = `${event.message} (${path.basename(event.sourceId)}:${event.lineNumber})`
-      if (event.level === "error") logger.error(`renderer:${kind}`, line)
-      else if (event.level === "warning") logger.warn(`renderer:${kind}`, line)
-      else if (/\[(audio|session|chat)\]/.test(event.message)) logger.info(`renderer:${kind}`, event.message)
+      if (event.level === "error") logger.error("renderer:app", line)
+      else if (event.level === "warning") logger.warn("renderer:app", line)
+      else if (/\[(audio|session|chat)\]/.test(event.message)) logger.info("renderer:app", event.message)
     })
-    contents.on("render-process-gone", (_e, details) => logger.error(`renderer:${kind}`, "process gone", details))
+    win.webContents.on("render-process-gone", (_e, details) => logger.error("renderer:app", "process gone", details))
   }
-  windows.on("created", (kind: string, contents: Electron.WebContents) => attach(kind, contents))
 }
 
 function safeJson(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? String(value)
-  } catch {
-    return String(value)
-  }
+  try { return JSON.stringify(value) ?? String(value) }
+  catch { return String(value) }
 }
 
-/**
- * Answers the renderer's getDisplayMedia({audio: true}) with system audio, without
- * showing a picker. The "video" half is the requesting window's own frame: we never
- * use the video, and a screen source would go through Windows Graphics Capture,
- * which refuses elevated processes and exclusive-fullscreen sessions (E_ACCESSDENIED).
- * Windows: Chromium loopback. macOS 13+: CoreAudio tap (needs the
- * NSAudioCaptureUsageDescription plist key, set in package.json build.mac.extendInfo).
- * Linux: no loopback here; the renderer uses PulseAudio monitor devices instead.
- */
 function installSystemAudioHandler(): void {
   electronSession.defaultSession.setDisplayMediaRequestHandler(
     (request, callback) => {
@@ -382,11 +310,51 @@ function installSystemAudioHandler(): void {
       desktopCapturer
         .getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } })
         .then((sources) => callback(sources.length ? { video: sources[0], audio: "loopback" } : {}))
-        .catch((err) => {
-          console.warn("[audio] display media request failed:", err)
-          callback({})
-        })
+        .catch((err) => { console.warn("[audio] display media request failed:", err); callback({}) })
     },
     { useSystemPicker: false }
   )
+}
+
+/** macOS app menu: the standard About / Preferences / Quit, plus app-specific actions. */
+function installAppMenu(appWindow: AppWindow): void {
+  if (process.platform !== "darwin") return
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: "面试助手",
+      submenu: [
+        { label: "关于面试助手", role: "about" },
+        { type: "separator" },
+        { label: "设置…", accelerator: "Command+,", click: () => { appWindow.show(); appWindow.send("app:navigate", { page: "account" }) } },
+        { type: "separator" },
+        { label: "隐藏面试助手", role: "hide" },
+        { label: "隐藏其他", role: "hideOthers" },
+        { label: "显示全部", role: "unhide" },
+        { type: "separator" },
+        { label: "退出面试助手", role: "quit" }
+      ]
+    },
+    {
+      label: "编辑",
+      submenu: [
+        { label: "撤销", role: "undo" },
+        { label: "重做", role: "redo" },
+        { type: "separator" },
+        { label: "剪切", role: "cut" },
+        { label: "复制", role: "copy" },
+        { label: "粘贴", role: "paste" },
+        { label: "全选", role: "selectAll" }
+      ]
+    },
+    {
+      label: "窗口",
+      submenu: [
+        { label: "最小化", role: "minimize" },
+        { label: "缩放", role: "zoom" },
+        { type: "separator" },
+        { label: "前置全部窗口", role: "front" }
+      ]
+    }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

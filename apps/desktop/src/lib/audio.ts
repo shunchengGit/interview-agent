@@ -12,6 +12,8 @@ export interface AudioCapture {
   stop(): void
   /** Non-fatal problems, e.g. system audio unavailable while the mic still works. */
   warnings: string[]
+  /** Why a source could not be opened; the other one may still work. */
+  failures: Partial<Record<"microphone" | "system", string>>
 }
 
 export interface AudioInputDevice {
@@ -43,14 +45,16 @@ export async function startAudioCapture(
   onLevels?: (levels: AudioLevels) => void
 ): Promise<AudioCapture> {
   const warnings: string[] = []
+  const failures: Partial<Record<"microphone" | "system", string>> = {}
   const streams: { kind: "microphone" | "system"; stream: MediaStream }[] = []
 
   if (source === "microphone" || source === "both") {
     try {
       streams.push({ kind: "microphone", stream: await getMicrophoneStream(deviceId) })
     } catch (err) {
+      failures.microphone = (err as Error).message
       if (source === "microphone") throw err
-      warnings.push((err as Error).message)
+      warnings.push(failures.microphone)
     }
   }
   if (source === "system" || source === "both") {
@@ -60,15 +64,19 @@ export async function startAudioCapture(
       stream.getVideoTracks().forEach((t) => t.stop())
       streams.push({ kind: "system", stream })
     } catch (err) {
+      failures.system = (err as Error).message
       if (source === "system" || streams.length === 0) throw err
-      warnings.push((err as Error).message)
+      warnings.push(failures.system)
     }
   }
   if (streams.length === 0) throw new Error("No audio source could be opened")
   log("info", "audio", "capture started", {
     requested: source,
     opened: streams.map((s) => s.kind),
-    tracks: streams.map((s) => ({ kind: s.kind, label: s.stream.getAudioTracks()[0]?.label ?? "?" })),
+    tracks: streams.map((s) => {
+      const track = s.stream.getAudioTracks()[0]
+      return { kind: s.kind, label: track?.label ?? "?", readyState: track?.readyState ?? "none", muted: track?.muted ?? null }
+    }),
     warnings
   })
 
@@ -126,6 +134,7 @@ export async function startAudioCapture(
 
   return {
     warnings,
+    failures,
     stop() {
       log("info", "audio", "capture stopped", { requested: source })
       if (levelTimer) clearInterval(levelTimer)
@@ -175,8 +184,8 @@ async function getMicrophoneStream(deviceId: string): Promise<MediaStream> {
   } catch (err) {
     const name = (err as Error).name
     if (name === "NotAllowedError") throw new Error(permissionHint())
-    if (name === "NotFoundError" || name === "OverconstrainedError") throw new Error("The selected microphone was not found. Pick another one in Settings.")
-    throw new Error(`Microphone error: ${(err as Error).message}`)
+    if (name === "NotFoundError" || name === "OverconstrainedError") throw new Error("找不到所选的麦克风，可能已被拔出。请在下拉里重新选择一个。")
+    throw new Error(`麦克风出错：${(err as Error).message}`)
   }
 }
 
@@ -184,8 +193,12 @@ async function getSystemStream(): Promise<MediaStream> {
   // Modern path: the main process answers this request with loopback audio (video is our own frame).
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true })
-    if (stream.getAudioTracks().length > 0) return stream
+    // On macOS a track can be created and already ended: the capture permission probe failed
+    // (Electron does not prompt in this path when the launching process lacks the permission).
+    const audio = stream.getAudioTracks()[0]
+    if (audio && audio.readyState !== "ended") return stream
     stream.getTracks().forEach((t) => t.stop())
+    log("warn", "audio", "system audio track opened but ended", { readyState: audio?.readyState })
   } catch (err) {
     log("warn", "audio", "getDisplayMedia system audio failed, trying legacy path", (err as Error).message)
   }
@@ -196,7 +209,8 @@ async function getSystemStream(): Promise<MediaStream> {
       video: { mandatory: { chromeMediaSource: "desktop", maxWidth: 1, maxHeight: 1, maxFrameRate: 1 } }
     } as unknown as MediaStreamConstraints
     const stream = await navigator.mediaDevices.getUserMedia(constraints)
-    if (stream.getAudioTracks().length > 0) return stream
+    const audio = stream.getAudioTracks()[0]
+    if (audio && audio.readyState !== "ended") return stream
     stream.getTracks().forEach((t) => t.stop())
   } catch (err) {
     log("warn", "audio", "legacy desktop audio failed", (err as Error).message)
@@ -207,21 +221,21 @@ async function getSystemStream(): Promise<MediaStream> {
 function permissionHint(): string {
   switch (api.platform) {
     case "darwin":
-      return "Microphone access was denied. Allow Meetingly in System Settings → Privacy & Security → Microphone."
+      return "没有获得麦克风权限。请在 系统设置 › 隐私与安全性 › 麦克风 中允许“面试助手”，然后重新检测。"
     case "win32":
-      return "Microphone access was denied. Allow it in Windows Settings → Privacy → Microphone."
+      return "没有获得麦克风权限。请在 Windows 设置 › 隐私 › 麦克风 中允许“面试助手”。"
     default:
-      return "Microphone access was denied by the system."
+      return "没有获得麦克风权限。"
   }
 }
 
 function systemAudioHint(): string {
   switch (api.platform) {
     case "darwin":
-      return "System audio needs macOS 13 or newer and Screen & System Audio Recording permission for Meetingly (System Settings → Privacy & Security). On older macOS, install BlackHole and pick it as the microphone."
+      return "没有采集到电脑播放的声音。可能原因：1) 系统音量被静音或输出设备没声音；2) 权限未开启（系统设置 › 隐私与安全性 › 屏幕与系统音频录制 中允许“面试助手”后重新检测）；3) 开发模式下从终端启动的 Electron 拿不到此权限，请用打包版从访达打开。"
     case "linux":
-      return "On Linux, pick the \"Monitor of …\" input device in Settings to capture system audio."
+      return "没有采集到电脑播放的声音。请在麦克风下拉里选择 “Monitor of …” 设备。"
     default:
-      return "System audio capture is not available on this machine. It records the Windows default output device."
+      return "没有采集到电脑播放的声音。请检查系统默认输出设备是否静音。"
   }
 }

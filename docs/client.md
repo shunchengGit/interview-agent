@@ -25,6 +25,20 @@ IA_API_URL=http://127.0.0.1:8787 npm run dev
 
 需要充值时（替代管理后台）：`curl -X POST localhost:8787/mock/topup -d '{"username":"empty","amountFen":500}'`。加上 `MOCK_SPEED=30` 可以让计费时钟加快 30 倍，用来演示余额用完的情况。
 
+### 系统声音在开发时的限制
+
+macOS 把系统音频采集权限算在**启动应用的进程**上。`npm run dev` 从终端启动，权限算到终端/IDE 头上，而它们没有 `NSAudioCaptureUsageDescription`：音轨会立刻变成 `ended`，收不到声音，也不会弹授权框。
+
+要验证「面试官声音」，用从访达启动的方式（和打包版一样）：
+
+```bash
+cd apps/desktop
+npm run build
+open -n -a "$PWD/node_modules/electron/dist/Electron.app" --args "$PWD"
+```
+
+首次使用时在系统弹窗里允许“屏幕与系统音频录制”。设备检测会自动播一声很轻的测试音，通过系统回环收回来；几秒内「面试官声音」就会变绿。
+
 ## 开发用的环境变量
 
 只在未打包的开发版本中生效。
@@ -46,5 +60,6 @@ IA_API_URL=http://127.0.0.1:8787 npm run dev
 
 - 不再使用 `APP_TOKEN`。请求 relay 时带的是登录后拿到的 access token。
 - 去掉了套餐、云端转写、会议报告和账号同步。
-- 关闭了屏幕共享隐藏（`stealth`），主窗口和普通应用一样出现在 Dock 中。
+- 屏幕共享隐藏（`stealth`）沿用 Meetingly 的做法，但作用在 `AppWindow` 上：开启后其他应用的截屏、录屏拍不到主窗口，macOS 的调度中心里也不显示。开关在「账户与设置 → 隐私」，默认开启。注意 macOS 14 起改用 ScreenCaptureKit 的会议软件可能仍能捕获窗口。
+- 主窗口仍然和普通应用一样出现在 Dock 中（内置的托盘菜单也保留）。
 - 登录凭证用系统钥匙串加密后保存在 `userData/session.bin`。

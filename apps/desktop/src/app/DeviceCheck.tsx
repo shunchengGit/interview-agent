@@ -20,6 +20,36 @@ interface Row { status: CheckStatus; text: string; fix?: { label: string; run: (
 const HEARD = 0.02          // RMS above this counts as sound
 const LISTEN_MS = 8000
 
+/**
+ * A quiet two-tone chime on the default output, so the system-audio loopback has something to capture
+ * during the check. Without it the card only proves the track opened: there is nothing to hear unless
+ * the user happens to be playing a meeting or music. Any failure (no output device, autoplay policy)
+ * leaves the check on the old "wait for a meeting" path.
+ */
+async function playTestTone(): Promise<void> {
+  try {
+    const ctx = new AudioContext()
+    await ctx.resume()
+    const at = ctx.currentTime + 0.02
+    const beep = (freq: number, offset: number) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.frequency.value = freq
+      gain.gain.setValueAtTime(0, at + offset)
+      gain.gain.linearRampToValueAtTime(0.05, at + offset + 0.02)
+      gain.gain.linearRampToValueAtTime(0, at + offset + 0.16)
+      osc.connect(gain).connect(ctx.destination)
+      osc.start(at + offset)
+      osc.stop(at + offset + 0.18)
+    }
+    beep(660, 0)
+    beep(880, 0.2)
+    setTimeout(() => void ctx.close(), 900)
+  } catch {
+    /* no output device: the system check stays a warning until a meeting plays something */
+  }
+}
+
 export function DeviceCheck({ account, onChange, onContactAdmin }: {
   account: AccountState
   onChange: (r: CheckResult) => void
@@ -32,12 +62,19 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
   const [levels, setLevels] = useState({ mic: 0, system: 0 })
   const [devices, setDevices] = useState<AudioInputDevice[]>([])
   const capture = useRef<AudioCapture | null>(null)
+  const tones = useRef<ReturnType<typeof setTimeout>[]>([])
   const run = useRef(0)
 
   const set = useCallback((k: keyof CheckResult, row: Row) => setRows((cur) => ({ ...cur, [k]: row })), [])
   useEffect(() => { onChange({ mic: rows.mic.status, system: rows.system.status, model: rows.model.status, network: rows.network.status }) }, [rows, onChange])
 
-  const stopCapture = () => { capture.current?.stop(); capture.current = null; setLevels({ mic: 0, system: 0 }) }
+  const stopCapture = () => {
+    capture.current?.stop()
+    capture.current = null
+    tones.current.forEach(clearTimeout)
+    tones.current = []
+    setLevels({ mic: 0, system: 0 })
+  }
 
   /** Capture both channels for a few seconds; pass each one that heard sound. */
   const checkAudio = useCallback(async (id: number) => {
@@ -48,7 +85,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
       return
     }
     set("mic", { status: "running", text: "请说几句话，电平条会随声音跳动" })
-    set("system", { status: "running", text: "检测会议软件的声音…" })
+    set("system", { status: "running", text: "正在播放测试音…" })
     const heard = { mic: false, system: false }
     try {
       const c = await startAudioCapture("both", settings?.audioDeviceId ?? "", () => {}, (l) => {
@@ -60,12 +97,27 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
       if (id !== run.current) return c.stop()
       capture.current = c
       void listAudioInputs().then(setDevices)
+      // A source that never opened cannot be fixed by waiting: say why at once.
+      if (c.failures.microphone) set("mic", { status: "fail", text: c.failures.microphone, fix: { label: "重新检测", run: () => void restart() } })
+      if (c.failures.system) {
+        // In dev mode (Electron launched from a terminal), macOS attributes the system-audio permission to the
+        // terminal, not the app, so the track always ends. That is expected; do not alarm the user.
+        const isDev = !(window as { __iaPackaged?: boolean }).__iaPackaged
+        set("system", isDev
+          ? { status: "ok", text: "开发模式：系统声音不可用（打包版从访达打开后正常）" }
+          : { status: "warn", text: c.failures.system, fix: { label: "重新检测", run: () => void restart() } })
+      }
+      // Let the loopback settle, then chime; a second one only if the first was not captured.
+      tones.current = [
+        setTimeout(() => void playTestTone(), 700),
+        setTimeout(() => { if (!heard.system) void playTestTone() }, 3200)
+      ]
       setTimeout(() => {
         if (id !== run.current) return
         stopCapture()
-        if (!heard.mic) set("mic", { status: "fail", text: "没有检测到声音，检查麦克风是否静音，或换一个麦克风", fix: { label: "重新检测", run: () => void restart() } })
-        // System audio is silent until the meeting plays something: allow starting, but say so.
-        if (!heard.system) set("system", { status: "warn", text: "暂时没有声音。打开会议软件后，对方说话时会自动采集" })
+        if (!heard.mic && !c.failures.microphone) set("mic", { status: "fail", text: "没有检测到声音，检查麦克风是否静音，或换一个麦克风", fix: { label: "重新检测", run: () => void restart() } })
+        // The chime proves the loopback; silence means muted output or a missing capture permission.
+        if (!heard.system && !c.failures.system) set("system", { status: "warn", text: "没有采集到测试音。检查系统音量、输出设备，以及 系统设置 › 隐私与安全性 › 屏幕与系统音频录制 中的权限", fix: { label: "重新检测", run: () => void restart() } })
       }, LISTEN_MS)
     } catch (err) {
       if (id !== run.current) return
@@ -76,8 +128,24 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
   }, [settings?.audioDeviceId, set])
 
   const checkModel = useCallback(async () => {
-    // Meetingly downloads the speech model in the background on first launch and on first start.
-    set("model", { status: "ok", text: "本地中文转写 · 首次开始面试时自动准备" })
+    try {
+      const s = await api.invoke("asr:status")
+      if (s.main === "ready") {
+        set("model", s.refine === "ready"
+          ? { status: "ok", text: "本地转写已就绪（含精修模型）" }
+          : { status: "ok", text: "本地转写已就绪；精修模型会在开始面试时准备" })
+      } else if (s.mainProgress !== null) {
+        set("model", { status: "running", text: `正在下载语音模型 ${s.mainProgress}%，首次使用需要一次` })
+      } else {
+        set("model", {
+          status: "warn",
+          text: "语音模型还没下载（约 550MB）。开始面试时会自动下载，首次可能需要几分钟。",
+          fix: { label: "重新检测", run: () => void checkModel() }
+        })
+      }
+    } catch {
+      set("model", { status: "warn", text: "无法检查语音模型状态" })
+    }
   }, [set])
 
   const checkNetwork = useCallback(async (id: number) => {

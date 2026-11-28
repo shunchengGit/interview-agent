@@ -1,0 +1,11 @@
+[Unit]
+Description=interview-agent SQLite backup (VACUUM INTO snapshot, 7 kept)
+
+[Service]
+Type=oneshot
+User=root
+Environment=DATABASE_FILE=/var/lib/interview-agent/interview.db
+Environment=BACKUP_DIR=/var/lib/interview-agent/backups
+Environment=KEEP=7
+ExecStart=/root/.nvm/versions/node/v22.23.4/bin/node /opt/interview-agent/backup.mjs
+ReadWritePaths=/var/lib/interview-agent

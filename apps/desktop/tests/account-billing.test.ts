@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMockServer } from "../../../services/mock/src/server"
 import { AccountService } from "../electron/services/account"
 import { BillingService } from "../electron/services/billing"
-import { PLAIN_BOX } from "../electron/services/ownKey"
+import { keychainBox } from "../electron/services/secretBox"
 
 /** The real account and billing services against the real mock server (no network beyond localhost). */
 
@@ -22,7 +22,7 @@ beforeEach(async () => {
 })
 afterEach(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }) })
 
-const make = () => new AccountService({ apiUrl: base, file: path.join(dir, "session.bin"), box: PLAIN_BOX })
+const make = () => new AccountService({ apiUrl: base, file: path.join(dir, "session.bin"), box: keychainBox() })
 
 describe("AccountService", () => {
   it("signs in, shows the balance, and keeps the session across restarts", async () => {
@@ -44,7 +44,7 @@ describe("AccountService", () => {
 
   it("reports a disabled account and an unreachable server in words", async () => {
     expect((await make().login("disabled", "123456")).error).toBe("账号已停用，请联系管理员")
-    const offline = new AccountService({ apiUrl: "http://127.0.0.1:1", file: path.join(dir, "x.bin"), box: PLAIN_BOX })
+    const offline = new AccountService({ apiUrl: "http://127.0.0.1:1", file: path.join(dir, "x.bin"), box: keychainBox() })
     expect((await offline.login("demo", "123456")).error).toBe("无法连接服务，请检查网络后重试")
   })
 
@@ -81,5 +81,28 @@ describe("BillingService", () => {
     const s = (await ended) as { status: string; notice: string }
     expect(s.status).toBe("ended")
     expect(s.notice).toBeTruthy()
+  })
+
+  it("an interview the server still counts as open (app quit mid-interview) is ended so a new one can start", async () => {
+    const a = make(); await a.login("demo", "123456")
+    // The app crashed mid-interview: the server has it open, this BillingService knows nothing.
+    const first = new BillingService(a, 60_000)
+    await first.start()
+    const fresh = new BillingService(a, 60_000)
+    expect(fresh.get().status).toBe("idle")
+    // Starting would be refused with 409; instead the stale one is closed and the new one begins.
+    expect(await fresh.start()).toMatchObject({ status: "active", billedMinutes: 1 })
+    expect((await a.refreshMe()).openInterview?.status).toBe("active")
+    await fresh.end()
+  })
+
+  it("closeStale ends the server's open interview and is a no-op when there is none", async () => {
+    const a = make(); await a.login("demo", "123456")
+    const b = new BillingService(a, 60_000)
+    await b.closeStale() // nothing open: fine
+    await b.start()
+    const other = new BillingService(a, 60_000) // a restarted app
+    await other.closeStale()
+    expect((await a.refreshMe()).openInterview).toBeNull()
   })
 })

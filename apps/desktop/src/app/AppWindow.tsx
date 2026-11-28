@@ -3,6 +3,7 @@ import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { AccountPage } from "./AccountPage"
 import { errorText, useAccount, useInterview, useLiveElapsed, useMeetings, useToast } from "./hooks"
+import { useEvent } from "@/lib/hooks"
 import { InterviewPage } from "./InterviewPage"
 import { LoginPage } from "./LoginPage"
 import { NewInterviewPage } from "./NewInterviewPage"
@@ -28,6 +29,7 @@ export function AppWindow() {
   const [compact, setCompact] = useState(false)
   const [contactAdmin, setContactAdmin] = useState(false)
   const [toastText, toast] = useToast()
+  useEvent("app:toast", (msg) => toast(msg))
   const [newKey, setNewKey] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -38,6 +40,12 @@ export function AppWindow() {
 
   const goCompact = useCallback((on: boolean) => { setCompact(on); void api.invoke("app:compact", on) }, [])
   const leaveLive = (p: Page) => { if (compact) goCompact(false); setPage(p) }
+  // The menu bar asked for a page: a saved interview, or the new-interview form.
+  useEvent("app:navigate", (nav) => {
+    if (nav.page === "record" && nav.id) { leaveLive({ name: "record", id: nav.id }); return }
+    if (nav.page === "account") { leaveLive({ name: "account" }); return }
+    if (nav.page === "new") { setNewKey((k) => k + 1); leaveLive({ name: "new" }) }
+  })
 
   const onEnded = useCallback((meetingId: string | null) => {
     if (compact) goCompact(false)

@@ -19,6 +19,7 @@ const api: RendererApi = {
 }
 
 contextBridge.exposeInMainWorld("api", api)
+contextBridge.exposeInMainWorld("__iaPackaged", process.defaultApp !== true)
 
 // Development screenshots only (IA_SNAPSHOT); not part of the app's API.
 if (process.env.IA_SNAPSHOT) contextBridge.exposeInMainWorld("__iaSnap", (name: string) => ipcRenderer.invoke("ia:snap", name))

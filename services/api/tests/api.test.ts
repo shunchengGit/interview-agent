@@ -1,11 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
-import type { Pool } from "mysql2/promise"
+
 import type { FastifyInstance } from "fastify"
 import { buildApp } from "../src/app.js"
 import { sweepStale } from "../src/interviews.js"
 import { freshDb, hasDb, rewind, SECRETS } from "./helpers.js"
+import type { Db } from "../src/db.js"
 
-let db: Pool
+let db: Db
 let app: FastifyInstance
 
 const admin = { "x-admin-token": SECRETS.adminToken }
@@ -31,13 +32,13 @@ async function userWith(fen: number, name = "alice") {
 
 const balance = async (token: string) => (await call("GET", "/v1/me", { headers: auth(token) })).body.balanceFen as number
 
-describe.skipIf(!hasDb)("api against MySQL", () => {
+describe.skipIf(!hasDb)("api against SQLite", () => {
   beforeEach(async () => {
-    await app?.close(); await db?.end()
-    db = await freshDb()
+    await app?.close(); db?.close()
+    db = freshDb()
     app = buildApp(db, SECRETS)
   })
-  afterAll(async () => { await app?.close(); await db?.end() })
+  afterAll(async () => { await app?.close(); db?.close() })
 
   // ---------------------------------------------------------------- auth
   describe("login", () => {
@@ -72,11 +73,6 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
       expect((await call("POST", "/v1/auth/refresh", { body: { refreshToken: r1.body.refreshToken } })).status).toBe(200)
     })
 
-    it("logout ends the device's session", async () => {
-      const a = await userWith(0)
-      expect((await call("POST", "/v1/auth/logout", { headers: auth(a.token) })).status).toBe(200)
-      expect((await call("GET", "/v1/me", { headers: auth(a.token) })).status).toBe(401)
-    })
   })
 
   // ---------------------------------------------------------------- billing
@@ -100,16 +96,16 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
     it("charges each started minute on heartbeat, using server time", async () => {
       const a = await userWith(100)
       const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await rewind(db, id, 30)
+      rewind(db, id, 30)
       expect((await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })).body).toMatchObject({ billedMinutes: 1, balanceFen: 90 })
-      await rewind(db, id, 50)      // 80s active → minute 2 due
+      rewind(db, id, 50)      // 80s active → minute 2 due
       expect((await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })).body).toMatchObject({ billedMinutes: 2, balanceFen: 80 })
     })
 
     it("ends at the last paid minute when the balance runs out, never going negative", async () => {
       const a = await userWith(20)  // two minutes
       const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await rewind(db, id, 150)     // 2.5 minutes in → 3 due, only 2 affordable
+      rewind(db, id, 150)     // 2.5 minutes in → 3 due, only 2 affordable
       const h = await call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })
       expect(h.body).toMatchObject({ status: "ended", endReason: "balance", billedMinutes: 2, costFen: 20, balanceFen: 0, elapsedSeconds: 120 })
 
@@ -125,7 +121,7 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
     it("ending stops billing and returns the final cost", async () => {
       const a = await userWith(100)
       const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await rewind(db, id, 70)
+      rewind(db, id, 70)
       const e = await call("POST", `/v1/interviews/${id}/end`, { headers: auth(a.token) })
       expect(e.body).toMatchObject({ status: "ended", billedMinutes: 2, costFen: 20, balanceFen: 80, endReason: "user" })
       // Ending again is harmless and charges nothing.
@@ -136,10 +132,10 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
     it("closes an interview whose client stopped sending heartbeats, billing only up to the last one", async () => {
       const a = await userWith(100)
       const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await rewind(db, id, 600, { silent: true })   // no heartbeat for 10 minutes
+      rewind(db, id, 600, { silent: true })   // no heartbeat for 10 minutes
       expect(await sweepStale(db)).toBe(1)
-      const [rows] = await db.query("SELECT status, end_reason, billed_minutes FROM interviews WHERE id = ?", [id])
-      expect((rows as any[])[0]).toMatchObject({ status: "ended", end_reason: "heartbeat_timeout", billed_minutes: 1 })
+      const row = db.prepare("SELECT status, end_reason, billed_minutes FROM interviews WHERE id = ?").get(id) as any
+      expect(row).toMatchObject({ status: "ended", end_reason: "heartbeat_timeout", billed_minutes: 1 })
       // The slot is free again.
       expect((await call("POST", "/v1/interviews", { headers: auth(a.token) })).status).toBe(201)
     })
@@ -154,10 +150,10 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
     it("concurrent heartbeats never double-charge", async () => {
       const a = await userWith(1000)
       const id = (await call("POST", "/v1/interviews", { headers: auth(a.token) })).body.id
-      await rewind(db, id, 65)      // minute 2 due exactly once
+      rewind(db, id, 65)      // minute 2 due exactly once
       await Promise.all(Array.from({ length: 8 }, () => call("POST", `/v1/interviews/${id}/heartbeat`, { headers: auth(a.token) })))
-      const [rows] = await db.query("SELECT COUNT(*) AS n, SUM(amount_fen) AS total FROM ledger WHERE interview_id = ?", [id])
-      expect((rows as any[])[0]).toMatchObject({ n: 2, total: "-20" })
+      const row = db.prepare("SELECT COUNT(*) AS n, SUM(amount_fen) AS total FROM ledger WHERE interview_id = ?").get(id) as any
+      expect(row).toMatchObject({ n: 2, total: -20 })
       expect(await balance(a.token)).toBe(980)
     })
   })
@@ -176,6 +172,25 @@ describe.skipIf(!hasDb)("api against MySQL", () => {
     it("requires the internal token", async () => {
       const a = await userWith(100)
       expect((await call("GET", "/internal/entitlement", { headers: auth(a.token) })).status).toBe(401)
+    })
+  })
+
+  describe("relay usage", () => {
+    const h = { "x-internal-token": SECRETS.internalToken }
+    it("stores the day's counters per user and never goes backwards", async () => {
+      const a = await userWith(100)
+      const day = "2026-11-28"
+      expect((await call("POST", "/internal/usage", { headers: h, body: { day, keys: { [`u:${a.userId}`]: { requests: 5, tokens: 1200 } } } })).status).toBe(200)
+      // A later push with lower numbers must not overwrite the max.
+      await call("POST", "/internal/usage", { headers: h, body: { day, keys: { [`u:${a.userId}`]: { requests: 4, tokens: 900 } } } })
+      const row = db.prepare("SELECT requests, tokens FROM usage_daily WHERE day = ? AND user_id = ?").get(day, a.userId) as { requests: number; tokens: number }
+      expect(row).toMatchObject({ requests: 5, tokens: 1200 })
+    })
+    it("ignores keys that are not u:<id> and rejects a bad day", async () => {
+      const r = await call("POST", "/internal/usage", { headers: h, body: { day: "2026-11-28", keys: { "ip:1.2.3.4": { requests: 1 }, [`u:1`]: { requests: 2 } } } })
+      expect(r.body).toMatchObject({ ok: true, rows: 1 })
+      expect((await call("POST", "/internal/usage", { headers: h, body: { day: "yesterday", keys: {} } })).status).toBe(400)
+      expect((await call("POST", "/internal/usage", { body: { day: "2026-11-28", keys: {} } })).status).toBe(401)
     })
   })
 

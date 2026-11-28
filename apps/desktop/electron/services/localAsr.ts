@@ -69,6 +69,7 @@ export class LocalAsrSocket extends EventEmitter {
   async connect(): Promise<void> {
     const onProgress = (p: number) => this.emit("progress", p)
     this.opts.model.on("progress", onProgress)
+    this.emit("stage", "正在检查语音模型…")
     let modelPath: string
     try {
       modelPath = await this.opts.model.ensure()
@@ -77,8 +78,9 @@ export class LocalAsrSocket extends EventEmitter {
     }
     if (this.closedByUs) throw new Error("stopped")
 
+    this.emit("stage", "正在加载语音识别引擎…")
     const child = utilityProcess.fork(path.join(__dirname, "asr-worker.js"), [], {
-      serviceName: "Meetingly speech recognition",
+      serviceName: "面试助手 语音识别",
       stdio: "ignore"
     })
     this.child = child
@@ -146,10 +148,14 @@ export class LocalAsrSocket extends EventEmitter {
 
   /** The second pass starts next to the live model; until it is ready, utterances go out as the live model wrote them. */
   private startRefiner(refine: RefineOptions): void {
-    const child = utilityProcess.fork(path.join(__dirname, "asr-worker.js"), [], { serviceName: "Meetingly speech recognition (second pass)", stdio: "ignore" })
+    this.emit("stage", "正在加载精修模型（转写更准）…")
+    const child = utilityProcess.fork(path.join(__dirname, "asr-worker.js"), [], { serviceName: "面试助手 语音精修", stdio: "ignore" })
     this.refiner = child
     child.on("message", (msg: { type: string; id?: number; text?: string; ms?: number; message?: string }) => {
-      if (msg.type === "ready") this.refinerReady = true
+      if (msg.type === "ready") {
+        this.refinerReady = true
+        this.emit("stage", null)
+      }
       else if (msg.type === "refined" && msg.id) {
         this.stats.refineMs += msg.ms ?? 0
         this.queue.resolve(msg.id, msg.text ?? "")

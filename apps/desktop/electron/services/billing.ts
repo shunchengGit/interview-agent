@@ -21,17 +21,40 @@ const NOTICES: Record<string, string> = {
 export class BillingService extends EventEmitter {
   private state: BillingState = { ...NO_BILLING }
   private timer: NodeJS.Timeout | null = null
+  /** Local clock anchor for the running interview: when the last server number arrived, and when it started. */
+  private markedAt = 0
+  private startedAt: number | null = null
 
   constructor(private readonly account: AccountService, private readonly intervalMs = HEARTBEAT_INTERVAL_S * 1000) { super() }
 
   get(): BillingState { return { ...this.state } }
 
+  /**
+   * Start billing. When the server still has an interview open for this account (the app was quit mid-interview,
+   * or a crash), it is ended first: nothing was recorded here, so that interview is charged up to the minute it
+   * stopped hearing from us, and the new one starts clean.
+   */
   async start(): Promise<BillingState> {
     if (this.state.status === "active") return this.get()
-    const iv = await this.account.authed<Interview>("POST", "/v1/interviews")
+    let iv: Interview
+    try {
+      iv = await this.account.authed<Interview>("POST", "/v1/interviews")
+    } catch (err) {
+      if (!(err instanceof ApiRequestError) || err.code !== "interview_in_progress") throw err
+      await this.closeStale()
+      iv = await this.account.authed<Interview>("POST", "/v1/interviews")
+    }
     this.apply(iv)
     this.timer = setInterval(() => void this.beat(), this.intervalMs)
     return this.get()
+  }
+
+  /** End whatever the server still counts as open for this account. */
+  async closeStale(): Promise<void> {
+    const open = (await this.account.refreshMe()).openInterview
+    if (!open || open.status !== "active") return
+    try { await this.account.authed("POST", `/v1/interviews/${open.id}/end`) }
+    catch (err) { console.warn("[billing] could not end the stale interview:", (err as Error).message) }
   }
 
   /** Stop billing. Safe to call when nothing is running. */
@@ -56,6 +79,12 @@ export class BillingService extends EventEmitter {
     this.set({ ...NO_BILLING })
   }
 
+  /** Seconds since billing started, counted locally between heartbeats (the server's number is up to 30 s old). */
+  liveElapsedSeconds(): number {
+    if (this.state.status !== "active" || !this.startedAt) return this.state.elapsedSeconds
+    return this.state.elapsedSeconds + Math.floor((Date.now() - this.markedAt) / 1000)
+  }
+
   private async beat(): Promise<void> {
     const id = this.state.interviewId
     if (this.state.status !== "active" || id == null) return
@@ -70,10 +99,19 @@ export class BillingService extends EventEmitter {
 
   private apply(iv: Interview) {
     const wasActive = this.state.status === "active"
-    this.set({
+    this.state = {
+      ...this.state,
       status: iv.status, interviewId: iv.id, elapsedSeconds: iv.elapsedSeconds, billedMinutes: iv.billedMinutes,
       costFen: iv.costFen, balanceFen: iv.balanceFen, endReason: iv.endReason
-    })
+    }
+    // Anchor the local clock to the server's number at the moment it arrived.
+    if (iv.status === "active") {
+      this.markedAt = Date.now()
+      this.startedAt ??= this.markedAt - iv.elapsedSeconds * 1000
+    } else {
+      this.startedAt = null
+    }
+    this.emit("state", this.get())
     this.account.noteBalance(iv.balanceFen)
     if (wasActive && iv.status === "ended" && iv.endReason !== "user") this.serverEnded(iv.endReason ?? "admin")
   }

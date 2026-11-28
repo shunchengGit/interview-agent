@@ -2,30 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Every window is a transparent, frameless surface; the panel draws its own glass. */
+/* The app window: a normal opaque window with a light palette. */
 html,
 body,
 #root {
   margin: 0;
   padding: 0;
-  background: transparent !important;
+  width: 100%;
+  height: 100%;
+  background: #ffffff !important;
   overflow: hidden;
-  color: rgb(255 255 255 / 0.92);
-  /* Bundled (offline): Inter with optical sizing, crisp at the small sizes the panel uses. */
-  font-family: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  color: #1f2733;
+  /* Bundled (offline): Inter with optical sizing, crisp at small sizes. */
+  font-family: "Inter Variable", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   font-optical-sizing: auto;
   font-feature-settings: "cv11", "ss03";
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
-  user-select: none;
-}
-
-body[data-window="main"] #root {
-  width: max-content;
-}
-
-.glass {
-  @apply rounded-xl border border-white/15 bg-black/85 shadow-2xl backdrop-blur-xl;
+  user-select: auto;
 }
 
 .drag {
@@ -49,13 +43,13 @@ a {
 .scroll {
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+  scrollbar-color: #c3ccd9 transparent;
 }
 .scroll::-webkit-scrollbar {
   width: 6px;
 }
 .scroll::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 0.25);
+  background: #c3ccd9;
   border-radius: 3px;
 }
 .scroll::-webkit-scrollbar-track {
@@ -103,38 +97,24 @@ select {
   color-scheme: dark;
 }
 
-/* ------------------------------------------------------------------ interview-agent app window */
-/* A normal, opaque app window with light colors (Meetingly's windows are dark glass). */
-body[data-window="app"],
-body[data-window="app"] #root {
-  background: #ffffff !important;
-  color: #1f2733;
-  height: 100vh;
-  user-select: auto;
-}
-body[data-window="app"] .scroll {
-  scrollbar-color: rgb(0 0 0 / 0.18) transparent;
-}
-body[data-window="app"] .scroll::-webkit-scrollbar-thumb {
-  background: rgb(0 0 0 / 0.18);
-}
+/* ------------------------------------------------------------------ animations */
 @keyframes ia-spin { to { transform: rotate(360deg); } }
 @keyframes ia-blink { 50% { opacity: 0.3; } }
 .ia-spin { animation: ia-spin 0.7s linear infinite; }
 .ia-blink { animation: ia-blink 1.4s infinite; }
 
-/* Answers in the app window: code readable but smaller than the answer, wrapped instead of overflowing. */
-body[data-window="app"] .ia-answer strong { font-weight: 700; }
-body[data-window="app"] .ia-answer p { margin: 0 0 6px; }
-body[data-window="app"] .ia-answer ul,
-body[data-window="app"] .ia-answer ol { margin: 6px 0 0; padding-left: 20px; font-size: 0.86em; font-weight: 400; }
-body[data-window="app"] .ia-answer li { margin: 3px 0; list-style: disc; }
-body[data-window="app"] .ia-answer ol li { list-style: decimal; }
-body[data-window="app"] .ia-answer pre {
+/* Answers: code readable but smaller than the answer, wrapped instead of overflowing. */
+.ia-answer strong { font-weight: 700; }
+.ia-answer p { margin: 0 0 6px; }
+.ia-answer ul,
+.ia-answer ol { margin: 6px 0 0; padding-left: 20px; font-size: 0.86em; font-weight: 400; }
+.ia-answer li { margin: 3px 0; list-style: disc; }
+.ia-answer ol li { list-style: decimal; }
+.ia-answer pre {
   margin: 8px 0; padding: 10px 12px; border-radius: 8px;
   background: #1e2330; color: #dde3ee;
   font: 12px/1.6 ui-monospace, Menlo, monospace;
   white-space: pre-wrap; word-break: break-word; overflow-x: auto;
 }
-body[data-window="app"] .ia-answer code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; }
-body[data-window="app"] .ia-answer pre code { font-size: inherit; }
+.ia-answer code { font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; }
+.ia-answer pre code { font-size: inherit; }

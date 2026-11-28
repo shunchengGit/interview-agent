@@ -2,35 +2,17 @@ import React from "react"
 import ReactDOM from "react-dom/client"
 import "@fontsource-variable/inter/opsz.css"
 import "./index.css"
-import type { WindowKind } from "@shared/types"
 import { setLocale } from "@shared/i18n"
 import { useSettings } from "@/lib/hooks"
-import { MainWindow } from "./windows/MainWindow"
-import { PanelWindow } from "./windows/PanelWindow"
 import { AppWindow } from "./app/AppWindow"
 
-const WINDOWS: Record<WindowKind, React.FC> = {
-  main: MainWindow,
-  chat: PanelWindow,
-  app: AppWindow
-}
-
-function currentKind(): WindowKind {
-  const kind = window.location.hash.replace(/^#\/?/, "") as WindowKind
-  return kind in WINDOWS ? kind : "app"
-}
-
-const kind = currentKind()
-document.body.dataset.window = kind
-const Root = WINDOWS[kind]
-
-/** Waits for the interface language, then renders; a language change remounts the window in it. */
+/** interview-agent: one window, always the app. */
 function LocaleRoot() {
   const [settings] = useSettings()
   if (!settings) return null
   setLocale(settings.uiLocale)
   document.documentElement.lang = settings.uiLocale
-  return <Root key={settings.uiLocale} />
+  return <AppWindow key={settings.uiLocale} />
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

@@ -3,7 +3,7 @@ import type { AccountState } from "@shared/account"
 import { api } from "@/lib/api"
 import { useSettings } from "@/lib/hooks"
 import { loadResume, saveResume } from "./NewInterviewPage"
-import { Button, inputClass, money } from "./ui"
+import { Button, inputClass, money, Switch } from "./ui"
 
 /** Account, balance, résumé and answer preferences on one page. */
 export function AccountPage({ account, focusResume, onContactAdmin, toast }: {
@@ -70,6 +70,29 @@ export function AccountPage({ account, focusResume, onContactAdmin, toast }: {
             <option value="medium">标准</option>
           </select>
         </Row>
+
+        <Section title="隐私" />
+        <Row title="屏幕共享隐藏" desc="共享屏幕或录屏时，对方看不到这个窗口（个别使用 ScreenCaptureKit 的会议软件可能仍会显示）。">
+          <Switch checked={settings?.stealth ?? true} label="屏幕共享隐藏"
+            onChange={(on) => { void update({ stealth: on }); toast(on ? "已开启屏幕共享隐藏" : "已关闭屏幕共享隐藏") }} />
+        </Row>
+        <div className="border-b border-[#e3e7ee] py-3.5">
+          <div className="flex items-center gap-4">
+            <div className="flex-1">
+              <b className="block font-medium">窗口透明度</b>
+              <span className="text-xs text-[#6f7887]">把窗口调透明，方便透过它看会议画面。向左更透明。</span>
+            </div>
+            <span className="w-12 text-right text-sm tabular-nums text-[#1f2733]">{Math.round((settings?.opacity ?? 1) * 100)}%</span>
+          </div>
+          <input type="range" min={0.3} max={1} step={0.05} value={settings?.opacity ?? 1} aria-label="窗口透明度"
+            onChange={(e) => void update({ opacity: Number(e.target.value) })}
+            className="mt-2 w-full accent-[#2f6bf2]" />
+        </div>
+        {(settings?.shortcutConflicts?.length ?? 0) > 0 && (
+          <div className="rounded-lg bg-[#fffbf2] border border-[#f0d39a] px-3.5 py-2.5 text-[13px] text-[#9a6208]">
+            以下快捷键被其他应用占用，无法使用：{settings!.shortcutConflicts!.join("、")}
+          </div>
+        )}
 
         <Section title="账号" />
         <Row title="退出登录" desc="本机的面试记录和设置会保留。修改密码请联系管理员。">

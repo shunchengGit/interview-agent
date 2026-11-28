@@ -2,7 +2,7 @@
 // with its task (X-Meetingly-Task) and this config decides, so changing models is a relay
 // restart, not an app release. Older builds that still send a model name get the config too.
 
-export const TASKS = ["answer", "suggest", "vision", "report"]
+export const TASKS = ["answer", "vision"]
 export const PLAN_NAMES = ["guest", "free", "lite", "pro", "unlimited"]
 
 /**

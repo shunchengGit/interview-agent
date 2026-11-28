@@ -1,39 +1,32 @@
-import mysql, { type Pool, type PoolConnection } from "mysql2/promise"
+import { DatabaseSync } from "node:sqlite"
+import fs from "node:fs"
+import path from "node:path"
 
-export type Db = Pool
-export type Tx = PoolConnection
+export type Db = DatabaseSync
 
-export function createPool(url: string): Pool {
-  return mysql.createPool({
-    uri: url,
-    connectionLimit: 10,
-    // All DATETIME values are UTC. Billing compares server times only.
-    timezone: "Z",
-    dateStrings: false,
-    supportBigNumbers: true,
-    bigNumberStrings: false,
-    multipleStatements: false
-  })
+export function createDb(file: string): Db {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  db.exec("PRAGMA journal_mode = WAL")
+  db.exec("PRAGMA foreign_keys = ON")
+  db.exec("PRAGMA busy_timeout = 5000")
+  return db
 }
 
 /** Run `fn` in a transaction; commit on success, roll back on any error. */
-export async function tx<T>(db: Pool, fn: (c: Tx) => Promise<T>): Promise<T> {
-  const c = await db.getConnection()
+export function tx<T>(db: Db, fn: (c: Db) => T): T {
+  db.exec("BEGIN")
   try {
-    await c.beginTransaction()
-    const out = await fn(c)
-    await c.commit()
+    const out = fn(db)
+    db.exec("COMMIT")
     return out
   } catch (err) {
-    await c.rollback().catch(() => {})
+    db.exec("ROLLBACK")
     throw err
-  } finally {
-    c.release()
   }
 }
 
-/** The database clock, so every billing decision uses one clock regardless of which app server handles it. */
-export async function dbNow(c: Pool | Tx): Promise<Date> {
-  const [rows] = await c.query("SELECT UTC_TIMESTAMP(3) AS now")
-  return (rows as Array<{ now: Date }>)[0]!.now
+/** The database clock, so every billing decision uses one clock. */
+export function dbNow(_c: Db): Date {
+  return new Date()
 }

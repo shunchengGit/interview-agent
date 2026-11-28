@@ -6,8 +6,6 @@ import { afterEach, describe, expect, it } from "vitest"
 import { RecordingSession, type TranscriptionSocket } from "../electron/services/session"
 import { SettingsStore } from "../electron/services/settings"
 import { MeetingStore } from "../electron/services/meetings"
-import { ReportGenerator } from "../electron/services/reports"
-import type { Llm } from "../electron/services/llm"
 
 const dirs: string[] = []
 afterEach(() => {
@@ -59,7 +57,7 @@ function setup(opts: { manual?: boolean } = {}) {
   const session = new RecordingSession({
     settings,
     meetings,
-    reports: { generate: async (id: string) => (reported.push(id), null) } as unknown as ReportGenerator,
+    reports: { generate: async (id: string) => (reported.push(id), null), resumeUnfinished: async () => {} } as any,
     createSocket: (_device, language) => {
       const socket = new FakeSocket(language, opts.manual === true && sockets.length === 0)
       sockets.push(socket)
@@ -92,7 +90,7 @@ describe("RecordingSession", () => {
   it("leaves the engine alone when something else changes", async () => {
     const { settings, session, sockets } = setup()
     await session.start()
-    settings.update({ suggestions: true, answerLength: "short" })
+    settings.update({ answerLength: "short" })
     await tick()
     expect(sockets).toHaveLength(1)
     session.cancel()
@@ -132,9 +130,8 @@ describe("RecordingSession", () => {
     expect(session.draft()).toBeNull()
   })
 
-  it("keeps a meeting on this computer: no report, marked local, completed; reports run again when it's off", async () => {
-    const { settings, session, sockets, reported, meetings } = setup()
-    settings.update({ keepMeetingsLocal: true })
+  it("keeps every meeting on this computer: marked local, completed, no report", async () => {
+    const { session, sockets, reported, meetings } = setup()
     await session.start()
     sockets[0].say("Confidential numbers.")
     const kept = await session.finish()
@@ -142,28 +139,6 @@ describe("RecordingSession", () => {
     expect(kept?.status).toBe("completed")
     expect(meetings.get(kept!.id)?.localOnly).toBe(true)
     expect(reported).toEqual([])
-
-    settings.update({ keepMeetingsLocal: false })
-    await session.start()
-    sockets[1].say("Normal call.")
-    const normal = await session.finish()
-    expect(normal?.localOnly).toBeUndefined()
-    expect(reported).toEqual([normal!.id])
-  })
-
-  it("never sends a kept meeting to the AI for a report, even when asked", async () => {
-    const { settings, session, sockets, meetings } = setup()
-    settings.update({ keepMeetingsLocal: true })
-    await session.start()
-    sockets[0].say("Secret plan.")
-    const kept = await session.finish()
-    let calls = 0
-    const llm = { chat: async () => (calls++, { text: "**TITLE:**\nx" }) } as unknown as Llm
-    const reports = new ReportGenerator({ llm, meetings, settings })
-    await reports.generate(kept!.id)
-    await reports.resumeUnfinished()
-    expect(calls).toBe(0)
-    expect(meetings.get(kept!.id)?.summary).toBeUndefined()
   })
 
   it("tells main about a discard, not about a finish or an idle cancel", async () => {

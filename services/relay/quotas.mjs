@@ -1,23 +1,23 @@
 import fs from "node:fs"
 import path from "node:path"
 
-const FIELDS = ["requests", "answers", "vision", "listening", "reports", "tokens", "audioMinutes"]
+const FIELDS = ["requests", "tokens"]
 
 /**
- * Daily counters per key ("u:<userId>" for accounts, "ip:<ip>" for guests, "ipa:<ip>" for the
- * per-network answer total), requests in flight per key, and per-IP rate limiting. Counters live in
- * memory and are flushed to a JSON file once a minute so restarts do not reset the day.
+ * Token-usage counters per user ("u:<userId>"), requests in flight per user, and per-IP rate limiting.
+ * Counters live in memory and are flushed to a JSON file once a minute so restarts do not reset the day.
+ *
+ * Interview-agent has no plan tiers: every signed-in user with a running interview may call the model.
+ * The only counters kept are for cost accounting and fair-use caps, not for plan enforcement.
  */
 export class Quotas {
-  /** Completed days remain durable until onRollover resolves successfully (false means retry). */
   constructor({ file, requestsPerMinutePerIp, now = () => Date.now(), onRollover = null }) {
     this.file = file
     this.onRollover = onRollover
     this.rpm = requestsPerMinutePerIp
     this.now = now
-    this.ipHits = new Map() // ip -> timestamps within the last minute
-    this.keyHits = new Map() // account key -> timestamps within the last minute
-    this.flight = new Map() // key -> requests in progress
+    this.ipHits = new Map()
+    this.flight = new Map()
     this.days = this.load()
     this.delivering = new Set()
     this.retryAt = new Map()
@@ -25,38 +25,28 @@ export class Quotas {
     this.timer.unref?.()
   }
 
-  /** Sliding one-minute window per IP. */
   allowRequest(ip) {
     return this.slide(this.ipHits, ip, this.rpm)
-  }
-
-  /** Sliding one-minute window per account (the plan's requests per minute). */
-  allowKey(key, rpm) {
-    return this.slide(this.keyHits, key, rpm)
   }
 
   slide(map, id, limit) {
     const t = this.now()
     const hits = (map.get(id) ?? []).filter((x) => t - x < 60_000)
-    // Denied requests must not grow the timestamp list or extend it indefinitely.
     const allowed = hits.length < limit
     if (allowed) hits.push(t)
     map.set(id, hits)
     if (map.size > 20_000) {
-      // Forget quiet callers instead of resetting everyone.
       for (const [k, v] of map) if (!v.length || t - v[v.length - 1] >= 60_000) map.delete(k)
     }
     return allowed
   }
 
-  /** Today's counters for a key (zeros when unseen; reading never creates an entry). */
   used(key) {
     const bucket = this.days[this.dayKey()]
     const e = bucket?.[key]
     return Object.fromEntries(FIELDS.map((f) => [f, e?.[f] ?? 0]))
   }
 
-  /** A request refused by a limit (answers_limit, rate_limit, …), for the owner's abuse view. */
   noteLimit(key, code) {
     if (!key) return
     const e = this.entry(key)
@@ -64,10 +54,9 @@ export class Quotas {
     e.limits[code] = (e.limits[code] ?? 0) + 1
   }
 
-  /** Today's counters for every caller (not the per-network totals), as the account service stores them. */
   snapshot() {
     const day = this.rollover()
-    return { day, keys: Object.fromEntries(Object.entries(this.days[day] ?? {}).filter(([k]) => !k.startsWith("ipa:"))) }
+    return { day, keys: Object.fromEntries(Object.entries(this.days[day] ?? {})) }
   }
 
   add(key, field, amount = 1) {
@@ -90,12 +79,6 @@ export class Quotas {
     else this.flight.delete(key)
   }
 
-  /** When today's counters reset (next midnight UTC). */
-  resetAt() {
-    const d = new Date(this.now())
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)).toISOString()
-  }
-
   entry(key) {
     const day = this.rollover()
     const bucket = this.days[day]
@@ -110,11 +93,10 @@ export class Quotas {
       if (old >= day) continue
       if (!this.onRollover) { delete this.days[old]; continue }
       if (this.delivering.has(old) || this.now() < (this.retryAt.get(old) ?? 0)) continue
-      // Persist the final counters before attempting delivery, so a restart can retry them.
       this.persist()
       this.delivering.add(old)
       let delivery
-      try { delivery = this.onRollover(old, Object.fromEntries(Object.entries(keys).filter(([k]) => !k.startsWith("ipa:")))) }
+      try { delivery = this.onRollover(old, keys) }
       catch (error) { delivery = Promise.reject(error) }
       Promise.resolve(delivery).then(ok => {
         if (ok === false) { this.retryAt.set(old, this.now() + 60_000); return }

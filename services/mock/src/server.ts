@@ -43,7 +43,17 @@ export function createMockServer(opts: MockOptions = {}): http.Server {
 
         case "POST /v1/chat/completions": return await completions(req, res, body, state, latency, tokenDelay)
 
+        // For a real relay pointed at the mock (development with a real model): the same shape as
+        // services/api's /internal/entitlement, with a fixed internal token.
+        case "GET /internal/entitlement": {
+          if (req.headers["x-internal-token"] !== "mock-internal-token") return send(res, 401, { error: { code: "unauthorized", message: "unauthorized" } })
+          const userId = state.authenticate(req.headers.authorization)
+          const iv = state.activeInterview(userId)
+          return send(res, 200, { userId, active: iv !== null, interviewId: iv })
+        }
+
         case "POST /mock/topup": return send(res, 200, { balanceFen: state.topUp(str(body.username), Number(body.amountFen)) })
+        case "POST /internal/usage": return send(res, 200, { ok: true })
         default: return send(res, 404, { error: { code: "bad_request", message: "Not found" } })
       }
     } catch (err) {

@@ -38,6 +38,9 @@ const ATT_CONTEXT_RIGHT = 6 // 480 ms lookahead: near-offline accuracy at live l
 const EXT_KIND_PARAKEET_STREAM = 1414744912
 /** Audio kept per channel for the second pass: the longest utterance plus room for its pre-roll. */
 const HISTORY_MS = 40_000
+/** transcribe_backend_request values (transcribe.h). */
+const BACKEND_CPU = 1
+const BACKEND_METAL = 2
 
 type Fn = (...args: any[]) => any
 /** One speech stream (its own session) on the shared model. */
@@ -108,6 +111,7 @@ function bind(libDir: string) {
   const modelLoad = fn("int transcribe_model_load_file(const char *path, transcribe_model_load_params *p, _Out_ void **out)")
   const sessionParamsInit = fn("void transcribe_session_params_init(_Out_ transcribe_session_params *p)")
   const sessionInit = fn("int transcribe_session_init(void *model, transcribe_session_params *p, _Out_ void **out)")
+  const modelBackend = fn("const char *transcribe_model_backend(void *model)")
 
   // Native log output (per-chunk timings) goes to this process's stdio, which the app does not attach.
   const check = (status: number, what: string) => {
@@ -118,14 +122,17 @@ function bind(libDir: string) {
   return {
     ParakeetExt,
     check,
-    load(modelPath: string): unknown {
+    /** `backend`: 1 = CPU (predictable on every machine), 2 = Metal. MEETINGLY_ASR_BACKEND overrides it. */
+    load(modelPath: string, backend = BACKEND_CPU): unknown {
       const mp: Record<string, unknown> = {}
       modelParamsInit(mp)
-      mp.backend = Number(process.env.MEETINGLY_ASR_BACKEND ?? 1) // 1 = CPU: predictable on every machine
+      mp.backend = Number(process.env.MEETINGLY_ASR_BACKEND ?? backend)
       const out = [null]
       check(modelLoad(modelPath, mp, out), "loading the speech model")
       return out[0]
     },
+    /** The device the model actually runs on ("CPU", "MTL0"). */
+    backendName: (handle: unknown): string => String(modelBackend(handle) ?? "?"),
     session(handle: unknown, threads: number): unknown {
       const spar: Record<string, unknown> = {}
       sessionParamsInit(spar)
@@ -222,12 +229,29 @@ function loadModel(libDir: string, modelPath: string, language: string, threads:
   }
 }
 
-/** A whole-utterance model for the second pass: one session, one utterance at a time. */
-function loadOffline(libDir: string, modelPath: string, threads: number): OfflineModel {
+/**
+ * A whole-utterance model for the second pass: one session, one utterance at a time.
+ *
+ * On macOS it runs on the GPU (Metal) when it can. Measured with Qwen3-ASR 0.6B on an M2 (8 GB), about 10 s of
+ * Mandarin per sentence: CPU with 2 threads 2.1–2.6 s, Metal 0.43–0.52 s after a one-time 1.1 s warmup, same
+ * text. On CPU the live meeting's sentences queued behind each other and a third of them missed the 8 s wait
+ * (refineQueue.ts), going out with the live model's ~3× higher error rate. A Metal load failure falls back to CPU.
+ * The live streaming model stays on CPU: it runs every 160 ms and must not compete with the GPU's other work.
+ */
+function loadOffline(libDir: string, modelPath: string, threads: number): OfflineModel & { device: string } {
   const lib = bind(libDir)
-  const handle = lib.load(modelPath)
+  let handle: unknown
+  if (process.platform === "darwin" && !process.env.MEETINGLY_ASR_BACKEND) {
+    try {
+      handle = lib.load(modelPath, BACKEND_METAL)
+    } catch (err) {
+      post({ type: "log", message: `second pass: Metal unavailable (${(err as Error).message}), using CPU` })
+    }
+  }
+  handle ??= lib.load(modelPath, BACKEND_CPU)
   const session = lib.session(handle, threads)
   return {
+    device: lib.backendName(handle),
     run(pcm, language) {
       const rp: Record<string, unknown> = {}
       lib.runParamsInit(rp)
@@ -362,8 +386,9 @@ parentPort.on("message", (event: { data: any }) => {
     } else if (msg.type === "start-refine") {
       const started = Date.now()
       const threads = Math.max(1, Math.min(4, Number(msg.threads) || 2))
-      offline = loadOffline(msg.libDir, msg.modelPath, threads)
-      post({ type: "log", message: `second pass ready in ${Date.now() - started} ms, ${threads} threads, ${path.basename(msg.modelPath)}` })
+      const loaded = loadOffline(msg.libDir, msg.modelPath, threads)
+      offline = loaded
+      post({ type: "log", message: `second pass ready in ${Date.now() - started} ms, ${loaded.device}, ${threads} threads, ${path.basename(msg.modelPath)}` })
       post({ type: "ready" })
     } else if (msg.type === "refine") {
       const started = Date.now()
