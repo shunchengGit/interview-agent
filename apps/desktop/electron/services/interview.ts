@@ -25,6 +25,7 @@ interface Deps {
   chat: ChatService
   settings: SettingsStore
   meetings: { save(m: Meeting): void }
+  log: (level: "info" | "warn" | "error", msg: string, data?: unknown) => void
 }
 
 export class InterviewController extends EventEmitter {
@@ -49,11 +50,13 @@ export class InterviewController extends EventEmitter {
     this.starting = true
     this.finished = null
     this.emitState()
+    const t0 = Date.now()
+    this.deps.log("info", "starting", { role: setup.role, jdChars: setup.jd.length, resumeChars: setup.resume.length })
     try {
-      this.applyPrompt(setup)
       this.setup = setup
       this.deps.billing.reset()
       this.deps.chat.clear()
+      this.deps.chat.setInterviewPrompt(this.buildPrompt(setup))
       // Answer questions hands-free; the model decides what is a question ("questions" mode).
       // Chinese interviews: transcribe and answer in Chinese.
       this.deps.settings.update({ autoAnswer: "questions", audioLanguage: "zh", outputLanguage: "zh" })
@@ -65,10 +68,13 @@ export class InterviewController extends EventEmitter {
         await this.deps.billing.start()
       } catch (err) {
         this.deps.session.cancel()
+        this.deps.log("error", "billing start failed, recording cancelled", { error: (err as Error).message })
         throw err
       }
+      this.deps.log("info", "started", { role: setup.role, prepareMs: Date.now() - t0 })
       return this.view()
     } catch (err) {
+      this.deps.log("error", "start failed", { error: (err as Error).message, ms: Date.now() - t0 })
       if (!(err instanceof ApiRequestError)) this.setup = null
       throw err
     } finally {
@@ -87,12 +93,14 @@ export class InterviewController extends EventEmitter {
   async abort(): Promise<void> {
     await this.deps.billing.end()
     this.deps.session.cancel()
+    this.deps.chat.setInterviewPrompt(null)
     this.setup = null
     this.finished = null
     this.emitState()
   }
 
   private async stopRecording(): Promise<Meeting | null> {
+    this.deps.chat.setInterviewPrompt(null)
     let meeting: Meeting | null = null
     if (this.deps.session.state().status !== "idle") {
       meeting = await this.deps.session.finish()
@@ -102,6 +110,8 @@ export class InterviewController extends EventEmitter {
         this.deps.meetings.save(meeting)
       }
     }
+    const b = this.deps.billing.get()
+    this.deps.log("info", "ended", { reason: b.endReason, billedMinutes: b.billedMinutes, costFen: b.costFen, meetingId: meeting?.id ?? null })
     // Recorded in the view so the app window leaves the live page however the end was triggered.
     this.finished = { meetingId: meeting?.id ?? null }
     this.emit("finished", meeting)
@@ -113,14 +123,11 @@ export class InterviewController extends EventEmitter {
     return { billedMinutes: b.billedMinutes, costFen: b.costFen, endReason: b.endReason }
   }
 
-  /**
-   * The model gets the résumé and the job description through the active prompt (Meetingly's mechanism for
-   * instructions), so answers draw on both. One prompt, rewritten per interview.
-   */
-  private applyPrompt(setup: InterviewSetup) {
-    const content = [
-      "你在帮助用户进行一场真实的面试。用中文回答，直接给出用户可以说出口的回答，不要给“你可以这样说”之类的建议。",
-      "回答格式：先用一句加粗的话直接回答，再列 2–3 个要点。尽量引用简历里的具体经历和数据。",
+  /** Build the interview-specific system prompt from the job description and résumé. */
+  private buildPrompt(setup: InterviewSetup): string {
+    return [
+      `你在帮助用户进行一场真实的面试。用中文回答，直接给出用户可以说出口的回答，不要给"你可以这样说"之类的建议。`,
+      `回答格式：先用一句加粗的话直接回答，再列 2-3 个要点。尽量引用简历里的具体经历和数据。`,
       "",
       `## 岗位：${setup.role}`,
       setup.jd.trim(),
@@ -128,10 +135,6 @@ export class InterviewController extends EventEmitter {
       "## 我的简历",
       setup.resume.trim()
     ].join("\n")
-    const s = this.deps.settings.get()
-    const id = "interview"
-    const others = s.prompts.filter((p) => p.id !== id)
-    this.deps.settings.update({ prompts: [{ id, title: "面试", content }, ...others], activePromptId: id })
   }
 
   private emitState() { this.emit("state", this.view()) }

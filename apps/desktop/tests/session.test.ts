@@ -52,12 +52,10 @@ function setup(opts: { manual?: boolean } = {}) {
   const sockets: FakeSocket[] = []
   let discarded = 0
   const finished: string[] = []
-  const reported: string[] = []
   const meetings = new MeetingStore(path.join(dir, "meetings.json"))
   const session = new RecordingSession({
     settings,
     meetings,
-    reports: { generate: async (id: string) => (reported.push(id), null), resumeUnfinished: async () => {} } as any,
     createSocket: (_device, language) => {
       const socket = new FakeSocket(language, opts.manual === true && sockets.length === 0)
       sockets.push(socket)
@@ -67,7 +65,7 @@ function setup(opts: { manual?: boolean } = {}) {
     onDiscarded: () => discarded++
   })
   settings.onChange(() => session.syncEngine())
-  return { settings, session, sockets, finished, reported, meetings, discarded: () => discarded }
+  return { settings, session, sockets, finished, meetings, discarded: () => discarded }
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -131,14 +129,13 @@ describe("RecordingSession", () => {
   })
 
   it("keeps every meeting on this computer: marked local, completed, no report", async () => {
-    const { session, sockets, reported, meetings } = setup()
+    const { session, sockets, meetings } = setup()
     await session.start()
     sockets[0].say("Confidential numbers.")
     const kept = await session.finish()
     expect(kept?.localOnly).toBe(true)
     expect(kept?.status).toBe("completed")
     expect(meetings.get(kept!.id)?.localOnly).toBe(true)
-    expect(reported).toEqual([])
   })
 
   it("tells main about a discard, not about a finish or an idle cancel", async () => {

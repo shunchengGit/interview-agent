@@ -13,7 +13,7 @@ import type { SecretBox } from "./secretBox"
  * Events: "state" (AccountState)
  */
 
-export const DEFAULT_API_URL = "http://127.0.0.1:8787"
+export const DEFAULT_API_URL = "https://interview-agent.example.com/api"
 
 export class ApiRequestError extends Error {
   readonly status: number
@@ -147,7 +147,10 @@ export class AccountService extends EventEmitter {
     try {
       res = await f(this.deps.apiUrl + path, {
         method,
-        headers: { "content-type": "application/json", ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}) },
+        headers: {
+          ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
+          ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {})
+        },
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
         signal: AbortSignal.timeout(10_000)
       })

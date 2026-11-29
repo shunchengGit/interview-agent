@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react"
 import type { AccountState } from "@shared/account"
 import { api } from "@/lib/api"
 import { useSettings } from "@/lib/hooks"
-import { loadResume, saveResume } from "./NewInterviewPage"
 import { Button, inputClass, money, Switch } from "./ui"
 
 /** Account, balance, résumé and answer preferences on one page. */
@@ -13,10 +12,13 @@ export function AccountPage({ account, focusResume, onContactAdmin, toast }: {
   toast: (t: string) => void
 }) {
   const [settings, update] = useSettings()
-  const [resume, setResume] = useState(loadResume)
+  const [resume, setResume] = useState("")
   const [saved, setSaved] = useState(false)
   const resumeRef = useRef<HTMLTextAreaElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Load from settings once available.
+  useEffect(() => { if (settings && !resume) setResume(settings.resume ?? "") }, [settings]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (focusResume) { resumeRef.current?.scrollIntoView({ block: "center" }); resumeRef.current?.focus() }
@@ -28,16 +30,17 @@ export function AccountPage({ account, focusResume, onContactAdmin, toast }: {
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => {
       if (!v.trim()) return
-      saveResume(v); setSaved(true); setTimeout(() => setSaved(false), 1500)
+      void update({ resume: v.trim() }); setSaved(true); setTimeout(() => setSaved(false), 1500)
     }, 600)
   }
   const onResumeBlur = () => {
-    if (!resume.trim()) { setResume(loadResume()); if (loadResume()) toast("简历不能为空，已恢复") }
-    else saveResume(resume)
+    if (!resume.trim()) { setResume(settings?.resume ?? ""); if (settings?.resume) toast("简历不能为空，已恢复") }
+    else void update({ resume: resume.trim() })
   }
 
   return (
-    <div className="scroll h-full px-9 py-8">
+    <div className="scroll relative h-full px-9 py-8">
+      <div className="drag absolute inset-x-0 top-0 h-11" />
       <div className="max-w-[720px]">
         <h2 className="text-xl font-bold">账户与设置</h2>
         <p className="mb-5 text-[#6f7887]">修改后自动保存。</p>
@@ -58,9 +61,9 @@ export function AccountPage({ account, focusResume, onContactAdmin, toast }: {
           <Button variant="primary" onClick={onContactAdmin}>如何充值</Button>
         </div>
 
-        <Section title="简历" hint="每场新建面试都会自动使用这份简历" extra={saved ? <span className="text-xs font-normal text-[#259552]">✓ 已保存</span> : null} />
+        <Section title="简历" hint="每场新建面试都会自动使用这份简历。内容越详细，回答越贴合你的经历" extra={saved ? <span className="text-xs font-normal text-[#259552]">✓ 已保存</span> : null} />
         <textarea ref={resumeRef} className={`${inputClass} h-40 resize-y leading-relaxed`} value={resume}
-          onChange={(e) => onResume(e.target.value)} onBlur={onResumeBlur} placeholder="粘贴简历文本，纯文本即可" />
+          onChange={(e) => onResume(e.target.value)} onBlur={onResumeBlur} placeholder="粘贴简历全文，包括工作经历、项目经验、技术栈、教育背景等" />
 
         <Section title="回答" />
         <Row title="回答长度" desc="面试中建议保持简洁">

@@ -129,6 +129,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 // ---------------------------------------------------------------------------
 
 async function chatCompletions(req, res, ip) {
+  const t0 = Date.now()
   // 1. Authenticate: the access token in the Authorization header.
   const auth = extractToken(req)
   if (!auth) return error(res, 401, "unauthorized", "缺少登录凭证")
@@ -232,8 +233,8 @@ async function chatCompletions(req, res, ip) {
     client.dispose()
     quotas.end(key)
     quotas.add(key, "requests")
+    const spent = upstreamOk && watcher ? watcher.tokens() : 0
     if (upstreamOk && watcher) {
-      const spent = watcher.tokens()
       quotas.add(key, "tokens", spent)
       if (interviewId != null) {
         interviewTokens.set(interviewId, (interviewTokens.get(interviewId) ?? 0) + spent)
@@ -241,6 +242,7 @@ async function chatCompletions(req, res, ip) {
         if (interviewTokens.size > 10_000) interviewTokens.clear()
       }
     }
+    console.log(`[relay] ${task} ${key} → ${upstream?.status ?? "err"} model=${served} tokens=${spent} ms=${Date.now() - t0}`)
   }
 }
 

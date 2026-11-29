@@ -7,7 +7,8 @@ export function trustedFrame(owned: boolean, senderFrame: unknown, mainFrame: un
 
 const EDITABLE = new Set([
   "outputLanguage", "audioLanguage", "audioSource", "transcriptionEngine", "audioDeviceId",
-  "autoAnswer", "answerLength", "stealth", "opacity", "autoLaunch", "prompts", "activePromptId", "shortcuts"
+  "autoAnswer", "answerLength", "stealth", "opacity", "autoLaunch", "prompts", "activePromptId", "shortcuts",
+  "resume", "lastJd"
 ])
 
 /** Account identity and credentials can only change through their dedicated main-process flows. */

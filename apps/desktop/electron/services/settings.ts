@@ -41,16 +41,15 @@ export class SettingsStore extends EventEmitter {
     return { ...this.data, prompts: this.data.prompts.map((p) => ({ ...p })) }
   }
 
-  /** `origin` tells listeners where a change came from so sync never echoes its own writes. */
-  update(patch: Partial<Settings>, origin: "local" | "cloud" = "local"): Settings {
+  update(patch: Partial<Settings>): Settings {
     const next = normalize({ ...this.data, ...patch })
     this.data = next
     this.persist()
-    this.emit("change", this.get(), origin)
+    this.emit("change", this.get())
     return this.get()
   }
 
-  onChange(listener: (settings: Settings, origin: "local" | "cloud") => void): () => void {
+  onChange(listener: (settings: Settings) => void): () => void {
     this.on("change", listener)
     return () => this.off("change", listener)
   }
@@ -154,6 +153,8 @@ export function normalize(s: Settings): Settings {
     activePromptId,
     shortcuts,
     cloud: null,
+    resume: typeof s.resume === "string" ? s.resume : "",
+    lastJd: typeof s.lastJd === "string" ? s.lastJd : "",
     outputLanguage: LANGUAGES.some((l) => l.code === s.outputLanguage) ? s.outputLanguage : "en",
     audioLanguage: LANGUAGES.some((l) => l.code === s.audioLanguage) ? s.audioLanguage : "en",
     transcriptionEngine: s.transcriptionEngine === "cloud" ? "cloud" : "local",

@@ -42,12 +42,25 @@ export interface InvokeMap {
   "health:check": () => { ok: boolean; latencyMs: number | null; error: string | null }
   /** Local speech engine readiness for the device check. */
   "asr:status": () => AsrStatus
+  /** Screen recording permission status (macOS). */
+  "screen:status": () => "granted" | "denied" | "not-determined"
+  /** Trigger the system screen-recording permission dialog via getDisplayMedia. */
+  "screen:request": () => "granted" | "denied" | "not-determined"
+  /** Open System Settings to the screen recording privacy pane. */
+  "screen:open-settings": () => void
+  /** Start the LAN sharing server; returns the URL for the QR code. */
+  "lan:start": () => string
+  /** Stop the LAN sharing server. */
+  "lan:stop": () => void
+  /** Get the LAN URL if the server is running, or null. */
+  "lan:url": () => string | null
+  /** Get all ranked LAN URLs for multi-NIC hosts. */
+  "lan:urls": () => { name: string; address: string; url: string }[]
   "app:compact": (on: boolean) => void
 
   "settings:get": () => SettingsView
   "settings:update": (patch: Partial<Settings>) => SettingsView
 
-  "transcripts:reveal": () => void
   "app:quit": () => void
   "app:open-logs": () => void
   "app:log": (entry: { level: "debug" | "info" | "warn" | "error"; scope: string; message: string; data?: unknown }) => void
@@ -108,10 +121,16 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   "meetings:delete",
   "health:check",
   "asr:status",
+  "screen:status",
+  "screen:request",
+  "screen:open-settings",
+  "lan:start",
+  "lan:stop",
+  "lan:url",
+  "lan:urls",
   "app:compact",
   "settings:get",
   "settings:update",
-  "transcripts:reveal",
   "app:quit",
   "app:open-logs",
   "app:log",

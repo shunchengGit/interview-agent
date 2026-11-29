@@ -42,7 +42,7 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
     void api.invoke("chat:history").then((h) => setCards(fromHistory(h)))
   }, [])
   useEvent("chat:message", (m) => {
-    if (m.role === "user" && m.kind === "auto") { pendingQuestion.current = m.text; return }
+    if (m.role === "user" && (m.kind === "auto" || m.kind === "text")) { pendingQuestion.current = m.text; return }
     if (m.role !== "assistant") return
     setCards((cur) => {
       const kind = m.kind === "screenshot" ? "shot" : m.kind === "error" ? "error" : "voice"
@@ -108,6 +108,7 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
         <span className="tabular-nums text-[#6f7887]">{clock(elapsed)}</span>
         {!compact && <span className="text-[#6f7887]">已扣 {money(view.billing.costFen)} · 余额 {money(view.billing.balanceFen)}</span>}
         <span className="flex-1" />
+        {!compact && <ShareButton />}
         <Button size="sm" onClick={() => onCompact(!compact)}>{compact ? "完整" : "小窗"}</Button>
         <Button size="sm" variant="danger" onClick={() => setConfirmEnd(true)}>结束面试</Button>
       </div>
@@ -204,11 +205,89 @@ function fromHistory(history: ChatMessage[]): Card[] {
   const out: Card[] = []
   let heard: string | null = null
   for (const m of history) {
-    if (m.role === "user" && m.kind === "auto") { heard = m.text; continue }
+    if (m.role === "user" && (m.kind === "auto" || m.kind === "text")) { heard = m.text; continue }
     if (m.role !== "assistant") continue
     const kind = m.kind === "screenshot" ? "shot" : m.kind === "error" ? "error" : "voice"
     out.unshift({ id: m.id, kind, question: kind === "shot" ? "截图" : heard ?? "", text: m.text, streaming: false })
     heard = null
   }
   return out
+}
+
+/** Share button: starts the LAN server and shows a QR code for phone/tablet access. */
+function ShareButton() {
+  const [url, setUrl] = useState<string | null>(null)
+  const [candidates, setCandidates] = useState<{ name: string; address: string; url: string }[]>([])
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [open, setOpen] = useState(false)
+
+  const renderQr = async (targetUrl: string) => {
+    const QRCode = await import("qrcode")
+    const dataUrl = await QRCode.toDataURL(targetUrl, { width: 200, margin: 2, color: { dark: "#1f2733", light: "#ffffff" } })
+    setUrl(targetUrl)
+    setQrDataUrl(dataUrl)
+  }
+
+  const toggle = async () => {
+    if (open) { setOpen(false); return }
+    try {
+      const lanUrl = await api.invoke("lan:start")
+      const urls = await api.invoke("lan:urls").catch(() => [])
+      setCandidates(urls)
+      await renderQr(lanUrl)
+      setCopied(false)
+      setOpen(true)
+    } catch (err) {
+      console.error("LAN server failed:", err)
+    }
+  }
+
+  const copyLink = async () => {
+    if (!url) return
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {}
+  }
+
+  return (
+    <>
+      <Button size="sm" onClick={() => void toggle()}>📱 分享</Button>
+      {open && qrDataUrl && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={() => setOpen(false)}>
+          <div className="w-full max-w-[340px] rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="mb-3 text-center text-[15px] font-semibold">扫码查看实时面板</h3>
+            <img src={qrDataUrl} alt="QR Code" className="mx-auto h-[200px] w-[200px]" />
+            {candidates.length > 1 && (
+              <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                {candidates.map((c) => (
+                  <button
+                    key={c.address}
+                    type="button"
+                    onClick={() => void renderQr(c.url)}
+                    className={cn(
+                      "rounded-md border px-2 py-0.5 text-[11px] transition-colors",
+                      url === c.url ? "border-[#2f6bf2] bg-[#eaf1ff] font-semibold text-[#2f6bf2]" : "border-[#e3e7ee] text-[#6f7887] hover:bg-[#f5f7fa]"
+                    )}
+                  >
+                    {c.name} · {c.address}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-center text-xs text-[#6f7887]">请确保手机与电脑连接同一 Wi-Fi</p>
+            <p className="mt-1 truncate text-center text-[11px] text-[#99a2b2]" title={url ?? undefined}>{url}</p>
+            <div className="mt-4 flex gap-2">
+              <button className="flex-1 rounded-lg bg-[#eaf1ff] py-2 text-sm font-medium text-[#2f6bf2] hover:bg-[#dce8ff]" onClick={() => void copyLink()}>
+                {copied ? "已复制" : "复制链接"}
+              </button>
+              <button className="flex-1 rounded-lg bg-[#f5f7fa] py-2 text-sm text-[#6f7887] hover:bg-[#eef1f5]" onClick={() => setOpen(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
 }

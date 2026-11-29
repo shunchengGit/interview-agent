@@ -11,7 +11,6 @@ import { RecordingSession } from "./services/session"
 import { AsrModel } from "./services/asrModel"
 import { RefineModels } from "./services/refine"
 import { SettingsStore } from "./services/settings"
-import { TranscriptAutosave } from "./services/transcriptFiles"
 import { setLocale } from "../shared/i18n"
 import { keychainBox } from "./services/secretBox"
 import { ShortcutManager } from "./shortcuts"
@@ -20,6 +19,7 @@ import { AppWindow } from "./windows/AppWindow"
 import { AccountService, DEFAULT_API_URL } from "./services/account"
 import { BillingService } from "./services/billing"
 import { InterviewController } from "./services/interview"
+import { LanServer } from "./services/lanServer"
 import { registerAppIpc } from "./ipc/app"
 import { ScriptedAsrSocket } from "./services/scriptedAsr"
 
@@ -55,45 +55,21 @@ function bootstrap(): void {
   setLocale(settings.uiLocale())
   const box = keychainBox()
   const apiUrl = (process.env.IA_API_URL || DEFAULT_API_URL).replace(/\/+$/, "")
+  const relayUrl = (process.env.IA_RELAY_URL || apiUrl.replace(/\/api$/, "/relay")).replace(/\/+$/, "")
   const account = new AccountService({ apiUrl, file: path.join(userData, "session.bin"), box, deviceLabel: `${process.platform} ${app.getVersion()}` })
   const billing = new BillingService(account)
-  const llm = new Llm(settings, process.env.IA_RELAY_URL || apiUrl, () => account.accessToken())
+  const llm = new Llm(settings, relayUrl, () => account.accessToken())
   const meetings = new MeetingStore(path.join(userData, "meetings.json"))
   const modelDir = process.env.MEETINGLY_MODEL_DIR || path.join(userData, "models")
   const asrModel = new AsrModel(modelDir)
   const refineModels = new RefineModels(modelDir)
-  const transcriptDir = path.join(app.getPath("documents"), "Meetingly")
-  let lastTranscript: string | null = null
-  const autosave = new TranscriptAutosave(transcriptDir, () => session.draft())
-  const openTranscripts = () => {
-    fs.mkdirSync(transcriptDir, { recursive: true })
-    void shell.openPath(transcriptDir)
-  }
-  const transcripts = {
-    reveal: () => (lastTranscript && fs.existsSync(lastTranscript) ? shell.showItemInFolder(lastTranscript) : openTranscripts())
-  }
   const session = new RecordingSession({
     settings,
     meetings,
-    reports: { generate: async () => {}, resumeUnfinished: async () => {} } as any,
     asrModel,
     refine: (language) => refineModels.forLanguage(language),
-    cloudTranscription: () => false,
     ...(process.env.IA_FAKE_ASR && !app.isPackaged ? { createSocket: () => new ScriptedAsrSocket() } : {}),
-    onFinished: (meeting) => {
-      try {
-        lastTranscript = autosave.finish(meeting)
-        logger.info("session", `transcript saved to ${lastTranscript}`)
-      } catch (err) {
-        logger.warn("session", `could not save the transcript file: ${(err as Error).message}`)
-      }
-    },
-    onDiscarded: () => autosave.discard()
   })
-  setInterval(() => {
-    try { autosave.save() }
-    catch (err) { logger.warn("session", `could not save the transcript so far: ${(err as Error).message}`) }
-  }, 60_000)
 
   const appWindow = new AppWindow(path.join(__dirname, "preload.js"))
   const chat = new ChatService({
@@ -105,7 +81,18 @@ function bootstrap(): void {
     hideForCapture: () => () => {},
     canAutoAnswer: () => account.get().status === "signed-in"
   })
-  const interview = new InterviewController({ billing, session, chat, settings, meetings })
+  const interview = new InterviewController({ billing, session, chat, settings, meetings, log: (level, msg, data) => logger[level]("interview", msg, data) })
+  const lanServer = new LanServer()
+
+  // Wire LAN server to interview events
+  interview.on("state", () => lanServer.pushState())
+  interview.on("finished", () => lanServer.stopSoon(4000))
+  chat.on("message", (m) => lanServer.pushAnswer(m))
+  chat.on("chunk", (c) => lanServer.pushChunk(c.id, c.text))
+  chat.on("busy", (b) => lanServer.pushBusy(b))
+  chat.on("cleared", () => lanServer.pushCleared())
+  session.on("transcript", (ev) => lanServer.pushTranscriptEvent(ev))
+  appWindow.onVisibility(() => lanServer.pushState())
 
   const shortcuts = new ShortcutManager({ settings, session, chat, showApp: () => appWindow.show() })
   const menuBar = new MenuBar({
@@ -151,7 +138,7 @@ function bootstrap(): void {
   app.whenReady().then(() => {
     installSystemAudioHandler()
     installAppMenu(appWindow)
-    registerIpc({ settings, session, chat, meetings, logger, transcripts, appWindow, asrModel, refineModels })
+    registerIpc({ settings, session, chat, meetings, logger, appWindow, asrModel, refineModels, lanServer, interview })
     registerAppIpc({ appWindow, account, billing, interview, meetings, apiUrl })
     instrument({ logger, settings, session, chat, appWindow })
     applySettings()
@@ -299,9 +286,25 @@ function safeJson(value: unknown): string {
   catch { return String(value) }
 }
 
+let screenPermissionRequested = false
+
 function installSystemAudioHandler(): void {
   electronSession.defaultSession.setDisplayMediaRequestHandler(
     (request, callback) => {
+      // First time: use the system picker so macOS shows the screen-recording permission dialog.
+      // This makes the app appear in System Settings > Privacy > Screen Recording.
+      // After permission is granted, use the frame directly (no picker) for a seamless experience.
+      if (!screenPermissionRequested && process.platform === "darwin") {
+        screenPermissionRequested = true
+        desktopCapturer
+          .getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } })
+          .then((sources) => {
+            if (sources.length > 0) callback({ video: sources[0]!, audio: "loopback" })
+            else callback({})
+          })
+          .catch((err) => { console.warn("[audio] display media request failed:", err); callback({}) })
+        return
+      }
       const frame = request.frame && !request.frame.isDestroyed?.() ? request.frame : null
       if (frame) {
         callback({ video: frame, audio: "loopback" })
@@ -309,7 +312,7 @@ function installSystemAudioHandler(): void {
       }
       desktopCapturer
         .getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } })
-        .then((sources) => callback(sources.length ? { video: sources[0], audio: "loopback" } : {}))
+        .then((sources) => callback(sources.length ? { video: sources[0]!, audio: "loopback" } : {}))
         .catch((err) => { console.warn("[audio] display media request failed:", err); callback({}) })
     },
     { useSystemPicker: false }

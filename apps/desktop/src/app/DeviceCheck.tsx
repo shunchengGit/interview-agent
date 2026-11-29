@@ -8,24 +8,20 @@ import { cn } from "@/lib/utils"
 import { money } from "./ui"
 
 /**
- * The four checks before an interview, run automatically: microphone and system audio with live meters
- * (real capture, the same path the interview uses), the speech model, and service + balance.
- * Each item only shows a fix button when it fails.
+ * Pre-interview checks, run automatically. All must pass (or be warnings) before the interview can start.
+ *
+ * Blocking (must be ok or warn to start): mic, screen, model, network
+ * Non-blocking (warn is fine): system audio
  */
 
-export interface CheckResult { mic: CheckStatus; system: CheckStatus; model: CheckStatus; network: CheckStatus }
+export interface CheckResult { mic: CheckStatus; system: CheckStatus; model: CheckStatus; network: CheckStatus; screen: CheckStatus }
 
 interface Row { status: CheckStatus; text: string; fix?: { label: string; run: () => void } }
 
 const HEARD = 0.02          // RMS above this counts as sound
-const LISTEN_MS = 8000
+const MIC_LISTEN_MS = 4000  // 4 s to hear the user speak (was 8 s)
+const SYSTEM_LISTEN_MS = 2000 // 2 s after the chime to hear the loopback
 
-/**
- * A quiet two-tone chime on the default output, so the system-audio loopback has something to capture
- * during the check. Without it the card only proves the track opened: there is nothing to hear unless
- * the user happens to be playing a meeting or music. Any failure (no output device, autoplay policy)
- * leaves the check on the old "wait for a meeting" path.
- */
 async function playTestTone(): Promise<void> {
   try {
     const ctx = new AudioContext()
@@ -45,9 +41,7 @@ async function playTestTone(): Promise<void> {
     beep(660, 0)
     beep(880, 0.2)
     setTimeout(() => void ctx.close(), 900)
-  } catch {
-    /* no output device: the system check stays a warning until a meeting plays something */
-  }
+  } catch { /* no output device */ }
 }
 
 export function DeviceCheck({ account, onChange, onContactAdmin }: {
@@ -57,7 +51,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
 }) {
   const [settings, update] = useSettings()
   const [rows, setRows] = useState<Record<keyof CheckResult, Row>>({
-    mic: { status: "idle", text: "" }, system: { status: "idle", text: "" }, model: { status: "idle", text: "" }, network: { status: "idle", text: "" }
+    mic: { status: "idle", text: "" }, system: { status: "idle", text: "" }, model: { status: "idle", text: "" }, network: { status: "idle", text: "" }, screen: { status: "idle", text: "" }
   })
   const [levels, setLevels] = useState({ mic: 0, system: 0 })
   const [devices, setDevices] = useState<AudioInputDevice[]>([])
@@ -66,7 +60,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
   const run = useRef(0)
 
   const set = useCallback((k: keyof CheckResult, row: Row) => setRows((cur) => ({ ...cur, [k]: row })), [])
-  useEffect(() => { onChange({ mic: rows.mic.status, system: rows.system.status, model: rows.model.status, network: rows.network.status }) }, [rows, onChange])
+  useEffect(() => { onChange({ mic: rows.mic.status, system: rows.system.status, model: rows.model.status, network: rows.network.status, screen: rows.screen.status }) }, [rows, onChange])
 
   const stopCapture = () => {
     capture.current?.stop()
@@ -76,7 +70,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
     setLevels({ mic: 0, system: 0 })
   }
 
-  /** Capture both channels for a few seconds; pass each one that heard sound. */
+  /** Capture both channels; pass each one that heard sound. Mic: 4 s. System: chime + 2 s. */
   const checkAudio = useCallback(async (id: number) => {
     stopCapture()
     if ((window as { __iaFakeAudio?: boolean }).__iaFakeAudio) {
@@ -84,7 +78,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
       set("system", { status: "ok", text: "已采集到系统声音（开发模式：脚本面试）" })
       return
     }
-    set("mic", { status: "running", text: "请说几句话，电平条会随声音跳动" })
+    set("mic", { status: "running", text: "请说几句话…" })
     set("system", { status: "running", text: "正在播放测试音…" })
     const heard = { mic: false, system: false }
     try {
@@ -97,32 +91,31 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
       if (id !== run.current) return c.stop()
       capture.current = c
       void listAudioInputs().then(setDevices)
-      // A source that never opened cannot be fixed by waiting: say why at once.
-      if (c.failures.microphone) set("mic", { status: "fail", text: c.failures.microphone, fix: { label: "重新检测", run: () => void restart() } })
+      // Permission denied: say so at once, don't wait.
+      if (c.failures.microphone) set("mic", { status: "fail", text: c.failures.microphone, fix: { label: "打开系统设置", run: () => void api.invoke("screen:open-settings") } })
       if (c.failures.system) {
-        // In dev mode (Electron launched from a terminal), macOS attributes the system-audio permission to the
-        // terminal, not the app, so the track always ends. That is expected; do not alarm the user.
         const isDev = !(window as { __iaPackaged?: boolean }).__iaPackaged
         set("system", isDev
           ? { status: "ok", text: "开发模式：系统声音不可用（打包版从访达打开后正常）" }
-          : { status: "warn", text: c.failures.system, fix: { label: "重新检测", run: () => void restart() } })
+          : { status: "warn", text: c.failures.system, fix: { label: "打开系统设置", run: () => void api.invoke("screen:open-settings") } })
       }
-      // Let the loopback settle, then chime; a second one only if the first was not captured.
-      tones.current = [
-        setTimeout(() => void playTestTone(), 700),
-        setTimeout(() => { if (!heard.system) void playTestTone() }, 3200)
-      ]
+      // Chime after 500 ms, then check system audio 2 s later.
+      tones.current = [setTimeout(() => void playTestTone(), 500)]
+      // Mic: 4 s timeout.
       setTimeout(() => {
         if (id !== run.current) return
-        stopCapture()
         if (!heard.mic && !c.failures.microphone) set("mic", { status: "fail", text: "没有检测到声音，检查麦克风是否静音，或换一个麦克风", fix: { label: "重新检测", run: () => void restart() } })
-        // The chime proves the loopback; silence means muted output or a missing capture permission.
-        if (!heard.system && !c.failures.system) set("system", { status: "warn", text: "没有采集到测试音。检查系统音量、输出设备，以及 系统设置 › 隐私与安全性 › 屏幕与系统音频录制 中的权限", fix: { label: "重新检测", run: () => void restart() } })
-      }, LISTEN_MS)
+      }, MIC_LISTEN_MS)
+      // System: check 2 s after chime.
+      setTimeout(() => {
+        if (id !== run.current) return
+        if (!heard.system && !c.failures.system) set("system", { status: "warn", text: "没有采集到测试音。检查系统音量或输出设备", fix: { label: "重新检测", run: () => void restart() } })
+        stopCapture()
+      }, 500 + SYSTEM_LISTEN_MS)
     } catch (err) {
       if (id !== run.current) return
       const text = (err as Error).message || "无法使用麦克风"
-      set("mic", { status: "fail", text: `${text}。在 系统设置 › 隐私与安全性 › 麦克风 中允许“面试助手”`, fix: { label: "已允许，重试", run: () => void restart() } })
+      set("mic", { status: "fail", text: `${text}。请在系统设置中允许"面试助手"使用麦克风`, fix: { label: "打开系统设置", run: () => void api.invoke("screen:open-settings") } })
       set("system", { status: "warn", text: "麦克风可用后再检测" })
     }
   }, [settings?.audioDeviceId, set])
@@ -135,16 +128,40 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
           ? { status: "ok", text: "本地转写已就绪（含精修模型）" }
           : { status: "ok", text: "本地转写已就绪；精修模型会在开始面试时准备" })
       } else if (s.mainProgress !== null) {
+        // Downloading: poll every 2 s until done.
         set("model", { status: "running", text: `正在下载语音模型 ${s.mainProgress}%，首次使用需要一次` })
+        setTimeout(() => void checkModel(), 2000)
       } else {
-        set("model", {
-          status: "warn",
-          text: "语音模型还没下载（约 550MB）。开始面试时会自动下载，首次可能需要几分钟。",
-          fix: { label: "重新检测", run: () => void checkModel() }
-        })
+        // Not downloaded and not downloading: block until it starts.
+        set("model", { status: "fail", text: "语音模型还没下载（约 550MB），必须下载完成才能开始面试", fix: { label: "重新检测", run: () => void checkModel() } })
       }
     } catch {
-      set("model", { status: "warn", text: "无法检查语音模型状态" })
+      set("model", { status: "fail", text: "无法检查语音模型状态" })
+    }
+  }, [set])
+
+  const checkScreen = useCallback(async () => {
+    try {
+      const s = await api.invoke("screen:status")
+      if (s === "granted") { set("screen", { status: "ok", text: "屏幕录制权限已授予（截图回答可用）" }); return }
+      if (s === "denied") { set("screen", { status: "fail", text: `屏幕录制权限被拒绝。点下方按钮打开系统设置，在「录屏与系统录音」中开启面试助手`, fix: { label: "打开系统设置", run: () => void api.invoke("screen:open-settings") } }); return }
+      // not-determined: trigger the system screen-picker via getDisplayMedia
+      set("screen", { status: "running", text: "正在请求屏幕录制权限…" })
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+        stream.getTracks().forEach((t) => t.stop())
+        // Re-check after the user interacted with the picker
+        const after = await api.invoke("screen:status")
+        if (after === "granted") set("screen", { status: "ok", text: "屏幕录制权限已授予（截图回答可用）" })
+        else set("screen", { status: "fail", text: "屏幕录制权限未授予。点下方按钮打开系统设置手动开启", fix: { label: "打开系统设置", run: () => void api.invoke("screen:open-settings") } })
+      } catch {
+        // User cancelled the picker or it failed
+        const after = await api.invoke("screen:status")
+        if (after === "granted") set("screen", { status: "ok", text: "屏幕录制权限已授予（截图回答可用）" })
+        else set("screen", { status: "fail", text: "屏幕录制权限未授予。点下方按钮打开系统设置手动开启", fix: { label: "打开系统设置", run: () => void api.invoke("screen:open-settings") } })
+      }
+    } catch {
+      set("screen", { status: "fail", text: "无法检查屏幕录制权限" })
     }
   }, [set])
 
@@ -165,8 +182,8 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
 
   const restart = useCallback(async () => {
     const id = ++run.current
-    void checkAudio(id); void checkModel(); void checkNetwork(id)
-  }, [checkAudio, checkModel, checkNetwork])
+    void checkAudio(id); void checkModel(); void checkNetwork(id); void checkScreen()
+  }, [checkAudio, checkModel, checkNetwork, checkScreen])
 
   useEffect(() => { if (settings) void restart() }, [settings?.audioDeviceId]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { run.current++; stopCapture() }, [])
@@ -174,7 +191,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
   return (
     <div>
       <div className="flex items-center justify-between">
-        <span className="font-semibold">设备检测 <span className="ml-1.5 text-xs font-normal text-[#6f7887]">请先打开会议软件，确认两路声音都能听到</span></span>
+        <span className="font-semibold">设备检测 <span className="ml-1.5 text-xs font-normal text-[#6f7887]">所有项目通过后就能开始面试</span></span>
         <button className="text-xs text-[#2f6bf2]" onClick={() => void restart()}>全部重新检测</button>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-3">
@@ -188,6 +205,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
         <Card title="面试官声音" row={rows.system} meter={levels.system} meterColor="#7a4fd8">
           <span className="truncate text-[11px] text-[#6f7887]">采集电脑播放的全部声音</span>
         </Card>
+        <Card title="屏幕录制" row={rows.screen} />
         <Card title="本地中文转写" row={rows.model} />
         <Card title="网络与余额" row={rows.network} />
       </div>
