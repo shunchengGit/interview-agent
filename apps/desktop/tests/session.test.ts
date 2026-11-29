@@ -8,7 +8,9 @@ import { SettingsStore } from "../electron/services/settings"
 import { MeetingStore } from "../electron/services/meetings"
 
 const dirs: string[] = []
-afterEach(() => {
+const stores: MeetingStore[] = []
+afterEach(async () => {
+  await Promise.all(stores.splice(0).map((s) => s.flush()))
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
@@ -53,6 +55,7 @@ function setup(opts: { manual?: boolean } = {}) {
   let discarded = 0
   const finished: string[] = []
   const meetings = new MeetingStore(path.join(dir, "meetings.json"))
+  stores.push(meetings)
   const session = new RecordingSession({
     settings,
     meetings,
@@ -124,7 +127,10 @@ describe("RecordingSession", () => {
     const draft = session.draft()
     expect(draft?.transcript).toHaveLength(2)
     expect(draft?.fullTranscriptText).toBe("Them: First point. Second point.")
-    await session.finish()
+    const draft2 = session.draft()
+    expect(draft2?.id).toBe(draft?.id)
+    const finished = await session.finish()
+    expect(finished?.id).toBe(draft?.id)
     expect(session.draft()).toBeNull()
   })
 

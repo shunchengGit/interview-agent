@@ -64,6 +64,8 @@ export class RecordingSession extends EventEmitter {
   /** Finished segments not yet closed into an utterance, per speaker channel. */
   private pending = new Map<string, TranscriptSegment[]>()
   private lastUtterance: Utterance | null = null
+  /** Stable id for the active recording so periodic drafts and the finished meeting share one record. */
+  private draftId: string | null = null
   /** The meeting language and engine the current transcription engine was opened with (see syncEngine). */
   private engineKey = ""
   /** True while a transcription engine is starting. */
@@ -106,6 +108,7 @@ export class RecordingSession extends EventEmitter {
     this.lastUtterance = null
     this.reconnects = 0
     this.startedAt = Date.now()
+    this.draftId = `meeting_${this.startedAt}_${Math.random().toString(36).slice(2, 8)}`
     this.setStatus("connecting")
     try {
       await this.openSocket()
@@ -208,7 +211,7 @@ export class RecordingSession extends EventEmitter {
     const startTime = this.startedAt ?? endTime
     const segments = [...this.segments]
     return {
-      id: `meeting_${startTime}_${Math.random().toString(36).slice(2, 8)}`,
+      id: this.draftId ?? `meeting_${startTime}_${Math.random().toString(36).slice(2, 8)}`,
       title: titleFromTranscript(segments.map((s) => s.text).join(" ")),
       startTime,
       endTime,
@@ -334,6 +337,7 @@ export class RecordingSession extends EventEmitter {
     this.socket?.close()
     this.socket = null
     this.startedAt = null
+    this.draftId = null
     this.notice = null
   }
 
