@@ -60,7 +60,7 @@ codesign --force --deep --sign - release/mac-arm64/面试助手.app
 # api（54 个测试，需要 Node 22+）
 cd services/api && npm test
 
-# relay（21 个测试）
+# relay（20 个测试）
 cd services/relay && node --test
 
 # desktop（83 个测试）
@@ -179,7 +179,8 @@ electron/services/
   meetings.ts             面试记录存储
   secretBox.ts            refresh token 编码（base64，非加密）
   capture.ts              截图
-  transcriptFiles.ts      转写文本自动保存
+  lanServer.ts            局域网手机端实时面板（HTTP + SSE，默认 9527 端口）
+  lanPanel.ts             手机端面板 HTML 单源模板（与 prototype/lan-panel.html 同步）
 src/app/                  React 页面
   AppWindow.tsx            主窗口（侧边栏 + 页面路由）
   LoginPage.tsx            登录
@@ -198,6 +199,7 @@ src/app/                  React 页面
 - **屏幕共享隐藏**：`setContentProtection` + Mission Control，和窗口透明度独立
 - **钥匙串不用**：refresh token 靠文件权限（0o600）保护，base64 编码防随手查看
 - **suggestions / ownKey / logout 已删**：UI 不存在这些功能，代码已清理
+- **手机端局域网实时面板**：`LanServer` 优先绑定物理网卡内网 IP（默认 9527 端口，冲突时回退随机端口），通过随机 token 鉴权与 SSE 推送实时转写（含中间态）、AI 回答及计费状态，支持远程截图/答上句/追问/显隐窗口/结束面试；`lanPanel.ts` 与 `prototype/lan-panel.html` 保持单源同步
 
 ## 环境变量
 

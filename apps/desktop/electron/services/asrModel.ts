@@ -44,7 +44,6 @@ export const ASR_MODEL = spec(
  *   (SenseVoice Small did as well on Chinese, but its licence only covers "reference and learning purposes".)
  */
 export const REFINE_MODELS = {
-  parakeet: spec("parakeet-ultra-Q5_K_M.gguf", "parakeet-ultra-gguf", 549_800_864, "f6e3d8172547a3bb468e92ff395696e6d2e0371a9e52690a27741b4e8561c997"),
   qwen: spec("Qwen3-ASR-0.6B-Q5_K_M.gguf", "Qwen3-ASR-0.6B-gguf", 645_356_192, "062a7bcb18675c2fe5ffd0e8b354eac6a1ceada9b2af9ef7168746ae16b54358")
 } as const
 

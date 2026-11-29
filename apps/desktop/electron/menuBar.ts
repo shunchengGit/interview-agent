@@ -121,7 +121,8 @@ export class MenuBar {
     if (this.meetings.length) {
       template.push({ label: "最近面试", enabled: false })
       for (const m of this.meetings.slice(0, 5)) {
-        template.push({ label: `  ${m.title}`, click: () => this.deps.show({ name: "record", id: m.id }) })
+        const label = m.title.length > 30 ? `${m.title.slice(0, 27)}…` : m.title
+        template.push({ label: `  ${label}`, click: () => this.deps.show({ name: "record", id: m.id }) })
       }
       template.push({ type: "separator" })
     }

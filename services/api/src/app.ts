@@ -19,6 +19,14 @@ export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToke
   // trustProxy: behind nginx, req.ip is the client's address (needed for per-IP login limits).
   const app = Fastify({ logger: false, trustProxy: true, bodyLimit: 64 * 1024 })
 
+  // Request logging: method, path, status, latency. Skips /health to avoid noise.
+  app.addHook("onResponse", (req, reply, done) => {
+    if (req.url !== "/health") {
+      console.log(`[api] ${req.method} ${req.url} ${reply.statusCode} ${reply.elapsedTime.toFixed(0)}ms`)
+    }
+    done()
+  })
+
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof ApiError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } })
     if ((err as { validation?: unknown }).validation) return reply.status(400).send({ error: { code: "bad_request", message: "请求格式错误" } })

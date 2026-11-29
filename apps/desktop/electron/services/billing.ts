@@ -89,7 +89,9 @@ export class BillingService extends EventEmitter {
     const id = this.state.interviewId
     if (this.state.status !== "active" || id == null) return
     try {
-      this.apply(await this.account.authed<Interview>("POST", `/v1/interviews/${id}/heartbeat`))
+      const iv = await this.account.authed<Interview>("POST", `/v1/interviews/${id}/heartbeat`)
+      this.apply(iv)
+      console.info("[billing] heartbeat", { id, elapsed: iv.elapsedSeconds, billed: iv.billedMinutes, cost: iv.costFen, balance: iv.balanceFen })
     } catch (err) {
       // A missed heartbeat is retried on the next tick; the server allows 90 s of silence.
       if (err instanceof ApiRequestError && (err.status === 401 || err.status === 404)) this.serverEnded("heartbeat_timeout")

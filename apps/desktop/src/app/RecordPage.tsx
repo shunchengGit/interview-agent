@@ -11,7 +11,8 @@ export function RecordPage({ meeting, onDeleted }: { meeting: Meeting; onDeleted
   const seconds = Math.round(meeting.duration / 1000)
 
   return (
-    <div className="scroll selectable h-full px-9 py-8">
+    <div className="scroll selectable relative h-full px-9 py-8">
+      <div className="drag absolute inset-x-0 top-0 h-11" />
       <div className="flex items-center justify-between gap-4">
         <h2 className="min-w-0 truncate text-xl font-bold">{meeting.title}</h2>
         <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>删除</Button>

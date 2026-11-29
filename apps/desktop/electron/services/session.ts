@@ -19,18 +19,15 @@ import { t } from "../../shared/i18n"
 interface Deps {
   settings: SettingsStore
   meetings: MeetingStore
-  reports: { generate: () => Promise<void>; resumeUnfinished: () => Promise<void> }
   /** The on-device model. */
   asrModel?: AsrModel
-  /** interview-agent: always false (local only). */
-  cloudTranscription?: () => boolean
   /** The second pass for a meeting language, when its model is on disk (refine.ts); on-device sessions only. */
   refine?: (language: LanguageCode) => RefineOptions | null
   /** Injectable for tests. */
   createSocket?: (deviceId: string, language: string) => TranscriptionSocket
-  /** A finished session was saved (main writes it as a text file); errors are the caller's to handle. */
+  /** A finished session was saved. */
   onFinished?: (meeting: Meeting) => void
-  /** The user discarded the session (main deletes the transcript saved so far). */
+  /** The user discarded the session. */
   onDiscarded?: () => void
 }
 
@@ -380,7 +377,8 @@ export function downmix(stereo: ArrayBuffer): ArrayBuffer {
 export function titleFromTranscript(text: string, fallback = t("Untitled meeting")): string {
   const clean = text.trim()
   if (!clean) return fallback
-  const first = clean.split(/[.!?]/)[0].trim()
-  if (first.length >= 6 && first.length <= 60) return first
-  return clean.length > 60 ? `${clean.slice(0, 57).trimEnd()}…` : clean
+  // Split on sentence-ending punctuation (both Western and CJK).
+  const first = clean.split(/[.!?。！？\n]/)[0]!.trim()
+  if (first.length >= 4 && first.length <= 40) return first
+  return clean.length > 40 ? `${clean.slice(0, 37).trimEnd()}…` : clean
 }

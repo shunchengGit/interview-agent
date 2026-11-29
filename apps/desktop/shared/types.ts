@@ -193,6 +193,10 @@ export interface Settings {
   prompts: Prompt[]
   activePromptId: string | null
   shortcuts: Shortcuts
+  /** The user's résumé text, used in every interview's system prompt. */
+  resume: string
+  /** The last job description the user pasted, pre-filled on the new-interview form. */
+  lastJd: string
   /** Linked account for sync; null when the app runs standalone. (Removed: cloud sync was Meetingly's.) */
   cloud: null
 }
@@ -266,11 +270,13 @@ export const DEFAULT_SETTINGS: Settings = {
   autoAnswer: "off",
   answerLength: "auto",
   stealth: true,
-  opacity: 1,
+  opacity: 0.95,
   autoLaunch: false,
   prompts: [DEFAULT_PROMPT],
   activePromptId: DEFAULT_PROMPT.id,
   shortcuts: DEFAULT_SHORTCUTS,
+  resume: "",
+  lastJd: "",
   cloud: null
 }
 

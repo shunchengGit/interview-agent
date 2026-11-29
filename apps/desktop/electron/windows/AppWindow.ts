@@ -17,9 +17,19 @@ export class AppWindow {
   private stealth = true
   /** Window opacity while stealth is on (1 = solid). */
   private opacity = 1
+  private visibilityListeners = new Set<() => void>()
   quitting = false
 
   constructor(private readonly preloadPath: string) {}
+
+  onVisibility(listener: () => void): () => void {
+    this.visibilityListeners.add(listener)
+    return () => this.visibilityListeners.delete(listener)
+  }
+
+  private notifyVisibility(): void {
+    for (const listener of this.visibilityListeners) listener()
+  }
 
   get(): BrowserWindow | null {
     return this.win && !this.win.isDestroyed() ? this.win : null
@@ -136,7 +146,11 @@ export class AppWindow {
       e.preventDefault()
       win.hide()
     })
-    win.on("closed", () => { if (this.win === win) this.win = null })
+    win.on("show", () => this.notifyVisibility())
+    win.on("hide", () => this.notifyVisibility())
+    win.on("minimize", () => this.notifyVisibility())
+    win.on("restore", () => this.notifyVisibility())
+    win.on("closed", () => { if (this.win === win) this.win = null; this.notifyVisibility() })
 
     const devUrl = process.env.VITE_DEV_SERVER_URL
     if (devUrl) void win.loadURL(`${devUrl}#/app`)

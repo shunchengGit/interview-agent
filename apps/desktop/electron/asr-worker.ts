@@ -35,7 +35,8 @@ const END_SILENCE_MS = 1500 // any text followed by this much quiet ends it too 
 const MAX_UTTERANCE_MS = 30000
 const PARTIAL_EVERY_MS = 150
 const ATT_CONTEXT_RIGHT = 6 // 480 ms lookahead: near-offline accuracy at live latency
-const EXT_KIND_PARAKEET_STREAM = 1414744912
+/** The stream extension kind used by Nemotron (the name "parakeet" is from the C library; Nemotron reuses it). */
+const EXT_KIND_STREAM = 1414744912
 /** Audio kept per channel for the second pass: the longest utterance plus room for its pre-roll. */
 const HISTORY_MS = 40_000
 /** transcribe_backend_request values (transcribe.h). */
@@ -87,7 +88,8 @@ function bind(libDir: string) {
 
   // Struct types are registered by name and referenced from the function signatures below.
   const Ext = koffi.struct("transcribe_ext", { size: "uint64", kind: "uint32" })
-  const ParakeetExt = koffi.struct("transcribe_parakeet_stream_ext", { ext: Ext, att_context_right: "int32" })
+  /** Stream extension params (Nemotron uses the "parakeet" C struct; the name is historical). */
+  const StreamExt = koffi.struct("transcribe_parakeet_stream_ext", { ext: Ext, att_context_right: "int32" })
   koffi.struct("transcribe_model_load_params", { struct_size: "uint64", backend: "int", device: "void *" })
   koffi.struct("transcribe_session_params", { struct_size: "uint64", n_threads: "int", kv_type: "int", n_ctx: "int32" })
   koffi.struct("transcribe_run_params", {
@@ -120,7 +122,7 @@ function bind(libDir: string) {
   check(initBackends(libDir), "loading compute backends")
 
   return {
-    ParakeetExt,
+    StreamExt,
     check,
     /** `backend`: 1 = CPU (predictable on every machine), 2 = Metal. MEETINGLY_ASR_BACKEND overrides it. */
     load(modelPath: string, backend = BACKEND_CPU): unknown {
@@ -164,12 +166,12 @@ function cleanText(text: string): string {
 
 function loadModel(libDir: string, modelPath: string, language: string, threads: number): Model {
   const lib = bind(libDir)
-  const { ParakeetExt, check } = lib
+  const { StreamExt, check } = lib
   const handle = lib.load(modelPath)
 
   // Stream extension: 480 ms lookahead. Kept alive for the life of the model.
-  const ext = koffi.alloc(ParakeetExt, 1)
-  koffi.encode(ext, ParakeetExt, { ext: { size: koffi.sizeof(ParakeetExt), kind: EXT_KIND_PARAKEET_STREAM }, att_context_right: ATT_CONTEXT_RIGHT })
+  const ext = koffi.alloc(StreamExt, 1)
+  koffi.encode(ext, StreamExt, { ext: { size: koffi.sizeof(StreamExt), kind: EXT_KIND_STREAM }, att_context_right: ATT_CONTEXT_RIGHT })
   const sessions: unknown[] = []
 
   // Calls into the sessions are sequential (this thread), which the library requires per model.

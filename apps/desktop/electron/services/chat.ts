@@ -37,6 +37,8 @@ export class ChatService extends EventEmitter {
   private history: ChatMessage[] = []
   /** A visible reply or screen analysis is in flight: the UI shows it and user actions wait for it. */
   private busy = false
+  /** Interview-specific system prompt; overrides the settings prompt while an interview runs. */
+  private interviewPrompt: string | null = null
   /** An auto-answer check still deciding whether to answer. Invisible; a user action cancels it. */
   private probe: { superseded: boolean } | null = null
   private draining = false
@@ -101,14 +103,17 @@ export class ChatService extends EventEmitter {
     this.supersedeProbe()
     this.setBusy(true)
     const restore = this.deps.hideForCapture?.()
+    const t0 = Date.now()
     try {
       const shot = await this.deps.capture()
       restore?.()
       const { text, tokens } = await this.deps.llm.vision(shot.base64, prompt?.trim() || SCREENSHOT_PROMPT, this.systemPrompt())
+      console.info("[chat] screenshot", { dimensions: `${shot.width}x${shot.height}`, bytes: shot.bytes, chars: text.length, tokens, ms: Date.now() - t0 })
       this.push({ role: "assistant", kind: "screenshot", text: text || t("(no description)") })
       return { text, tokens, dimensions: `${shot.width}x${shot.height}` }
     } catch (err) {
       restore?.()
+      console.warn("[chat] screenshot failed", { error: errorText(err), ms: Date.now() - t0 })
       this.push({ role: "assistant", kind: "error", text: errorText(err) })
       throw err
     } finally {
@@ -182,8 +187,9 @@ export class ChatService extends EventEmitter {
       return true
     }
     if (!probe) commit()
+    const t0 = Date.now()
     try {
-      const { text: reply } = await this.deps.llm.chat(messages, (delta) => {
+      const { text: reply, tokens } = await this.deps.llm.chat(messages, (delta) => {
         if (state === "skip") return
         if (state === "wait") {
           head += delta
@@ -199,14 +205,15 @@ export class ChatService extends EventEmitter {
       const outcome = state as "wait" | "skip" | "answer"
       if (outcome !== "answer") {
         if (outcome === "skip" || gateDecision(reply ?? "") !== "answer" || !commit()) {
-          if (!probe?.superseded) console.info("[auto-answer] no answer needed:", (opts.heard ?? "").slice(0, 120))
+          if (!probe?.superseded) console.info("[chat] skip", { heard: (opts.heard ?? "").slice(0, 80), ms: Date.now() - t0 })
           return null
         }
       }
+      console.info("[chat] answer", { kind, chars: reply.length, tokens, ms: Date.now() - t0 })
       return this.push({ id, role: "assistant", kind, text: reply || t("(empty reply)") })
     } catch (err) {
+      console.warn("[chat] failed", { kind, error: errorText(err), ms: Date.now() - t0 })
       if (committed) this.push({ id, role: "assistant", kind: "error", text: errorText(err) })
-      else console.warn("[auto-answer] failed:", errorText(err))
       return null
     } finally {
       if (probe && this.probe === probe) this.probe = null
@@ -214,7 +221,13 @@ export class ChatService extends EventEmitter {
     }
   }
 
+  /** Set or clear the interview-specific system prompt. */
+  setInterviewPrompt(prompt: string | null): void {
+    this.interviewPrompt = prompt
+  }
+
   private systemPrompt(): string {
+    if (this.interviewPrompt) return this.interviewPrompt
     return composeSystemPrompt(this.deps.settings.activePrompt(), this.deps.settings.get(), this.deps.llm.languageInstruction())
   }
 

@@ -67,7 +67,7 @@ export function registerAppIpc({ appWindow, account, billing, interview, meeting
   handle("health:check", async () => {
     const t0 = Date.now()
     try {
-      const res = await fetch(`${apiUrl}/v1/health`, { signal: AbortSignal.timeout(5000) })
+      const res = await fetch(`${apiUrl}/health`, { signal: AbortSignal.timeout(5000) })
       if (!res.ok) return { ok: false, latencyMs: null, error: `服务异常（${res.status}）` }
       return { ok: true, latencyMs: Date.now() - t0, error: null }
     } catch {
