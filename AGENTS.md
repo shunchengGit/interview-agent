@@ -63,7 +63,7 @@ cd services/api && npm test
 # relay（20 个测试）
 cd services/relay && node --test
 
-# desktop（83 个测试）
+# desktop（86 个测试）
 cd apps/desktop && npm test
 
 # 类型检查
@@ -176,7 +176,7 @@ electron/services/
   refine.ts               精修模型（Qwen3-ASR，Metal GPU）
   localAsr.ts             本地 ASR socket（worker 进程）
   settings.ts             设置持久化
-  meetings.ts             面试记录存储
+  meetings.ts             面试记录存储（按场拆分为 meetings/<id>.json，兼容旧 meetings.json 自动迁移）
   secretBox.ts            refresh token 编码（base64，非加密）
   capture.ts              截图
   lanServer.ts            局域网手机端实时面板（HTTP + SSE，默认 9527 端口）

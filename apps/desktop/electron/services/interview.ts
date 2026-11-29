@@ -24,14 +24,18 @@ interface Deps {
   session: RecordingSession
   chat: ChatService
   settings: SettingsStore
-  meetings: { save(m: Meeting): void }
+  meetings: { save(m: Meeting, quiet?: boolean): void }
   log: (level: "info" | "warn" | "error", msg: string, data?: unknown) => void
+  draftIntervalMs?: number
 }
+
+const DEFAULT_DRAFT_INTERVAL_MS = 30_000
 
 export class InterviewController extends EventEmitter {
   private setup: InterviewSetup | null = null
   private starting = false
   private finished: { meetingId: string | null } | null = null
+  private draftTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly deps: Deps) {
     super()
@@ -71,6 +75,7 @@ export class InterviewController extends EventEmitter {
         this.deps.log("error", "billing start failed, recording cancelled", { error: (err as Error).message })
         throw err
       }
+      this.startDraftTimer()
       this.deps.log("info", "started", { role: setup.role, prepareMs: Date.now() - t0 })
       return this.view()
     } catch (err) {
@@ -91,6 +96,7 @@ export class InterviewController extends EventEmitter {
 
   /** Signing out ends an interview in progress without asking. */
   async abort(): Promise<void> {
+    this.stopDraftTimer()
     await this.deps.billing.end()
     this.deps.session.cancel()
     this.deps.chat.setInterviewPrompt(null)
@@ -100,6 +106,7 @@ export class InterviewController extends EventEmitter {
   }
 
   private async stopRecording(): Promise<Meeting | null> {
+    this.stopDraftTimer()
     this.deps.chat.setInterviewPrompt(null)
     let meeting: Meeting | null = null
     if (this.deps.session.state().status !== "idle") {
@@ -135,6 +142,29 @@ export class InterviewController extends EventEmitter {
       "## 我的简历",
       setup.resume.trim()
     ].join("\n")
+  }
+
+  private startDraftTimer(): void {
+    this.stopDraftTimer()
+    const intervalMs = this.deps.draftIntervalMs ?? DEFAULT_DRAFT_INTERVAL_MS
+    if (intervalMs <= 0) return
+    this.draftTimer = setInterval(() => this.saveDraft(), intervalMs)
+    this.draftTimer.unref?.()
+  }
+
+  private stopDraftTimer(): void {
+    if (!this.draftTimer) return
+    clearInterval(this.draftTimer)
+    this.draftTimer = null
+  }
+
+  private saveDraft(): void {
+    const draft = this.deps.session.draft()
+    if (!draft || !this.setup) return
+    this.deps.meetings.save(
+      { ...draft, title: this.setup.role || draft.title, localOnly: true, billing: this.billingSummary(this.deps.billing.get()) },
+      true
+    )
   }
 
   private emitState() { this.emit("state", this.view()) }
