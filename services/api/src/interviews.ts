@@ -23,10 +23,14 @@ export interface InterviewView {
 
 // ------------------------------------------------------------------ helpers
 
-function lockUser(c: Db, userId: number): { balanceFen: number; status: string } {
-  const u = c.prepare("SELECT balance_fen, status FROM users WHERE id = ?").get(userId) as { balance_fen: number; status: string } | undefined
+function lockUser(c: Db, userId: number): { balanceFen: number; status: string; priceFenPerMin: number | null } {
+  const u = c.prepare("SELECT balance_fen, status, price_fen_per_min FROM users WHERE id = ?").get(userId) as { balance_fen: number; status: string; price_fen_per_min: number | null } | undefined
   if (!u) throw new ApiError(404, "user_not_found", "账号不存在")
-  return { balanceFen: Number(u.balance_fen), status: String(u.status) }
+  return {
+    balanceFen: Number(u.balance_fen),
+    status: String(u.status),
+    priceFenPerMin: u.price_fen_per_min == null ? null : Number(u.price_fen_per_min)
+  }
 }
 
 function lockInterview(c: Db, userId: number, id: number): Row {
@@ -89,10 +93,11 @@ function settle(c: Db, r: Row, balanceFen: number, now: Date): number {
 
 // ------------------------------------------------------------------ public operations
 
-export function startInterview(db: Db, userId: number, deviceId: number): InterviewView {
+export function startInterview(db: Db, userId: number, deviceId: number, defaultPriceFenPerMin = PRICE_FEN_PER_MIN): InterviewView {
   return tx(db, (c) => {
     const u = lockUser(c, userId)
     if (u.status !== "active") throw new ApiError(403, "account_disabled", "账号已停用，请联系管理员")
+    const effectivePrice = u.priceFenPerMin ?? defaultPriceFenPerMin
     const now = dbNow(c)
 
     const open = c.prepare("SELECT * FROM interviews WHERE user_id = ? AND status = 'active'").all(userId) as unknown as Row[]
@@ -101,12 +106,12 @@ export function startInterview(db: Db, userId: number, deviceId: number): Interv
       balance = settle(c, r, balance, now)
       if (r.status !== "ended") throw new ApiError(409, "interview_in_progress", "已有面试正在进行")
     }
-    if (balance < PRICE_FEN_PER_MIN) throw new ApiError(402, "insufficient_balance", "余额不足 1 分钟，请联系管理员充值")
+    if (balance < effectivePrice) throw new ApiError(402, "insufficient_balance", "余额不足 1 分钟，请联系管理员充值")
 
     const nowIso = now.toISOString()
     const info = c.prepare(
       `INSERT INTO interviews (user_id, device_id, status, started_at, last_heartbeat_at, price_fen_per_min)
-       VALUES (?, ?, 'active', ?, ?, ?)`).run(userId, deviceId, nowIso, nowIso, PRICE_FEN_PER_MIN)
+       VALUES (?, ?, 'active', ?, ?, ?)`).run(userId, deviceId, nowIso, nowIso, effectivePrice)
     const r = lockInterview(c, userId, Number(info.lastInsertRowid))
     balance = settle(c, r, balance, now)
     return view(r, balance, now)

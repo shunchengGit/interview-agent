@@ -75,8 +75,6 @@ export function registerAppIpc({ appWindow, account, billing, interview, meeting
     }
   })
 
-  handle("app:compact", (_e, on) => appWindow.setCompact(Boolean(on)))
-
   account.on("state", (s) => appWindow.send("account:state", s))
   billing.on("state", (s) => appWindow.send("billing:state", s))
   interview.on("state", (v) => appWindow.send("interview:state", v))

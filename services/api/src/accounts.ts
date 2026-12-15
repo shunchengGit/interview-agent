@@ -16,14 +16,17 @@ export interface Session {
 
 const USERNAME = /^[A-Za-z0-9_.-]{3,32}$/
 
-export async function createUser(db: Db, username: string, password: string, actor: string): Promise<number> {
+export async function createUser(db: Db, username: string, password: string, actor: string, priceFenPerMin: number | null = null): Promise<number> {
   if (!USERNAME.test(username)) throw new ApiError(400, "bad_username", "账号只能包含字母、数字、下划线、点和短横线，3–32 位")
   if (password.length < 8) throw new ApiError(400, "weak_password", "密码至少 8 位")
+  if (priceFenPerMin !== null && (!Number.isInteger(priceFenPerMin) || priceFenPerMin <= 0 || priceFenPerMin > 100_000)) {
+    throw new ApiError(400, "bad_price", "单价无效")
+  }
   const passwordHash = await hash(password)
   try {
     return tx(db, (c) => {
-      const info = c.prepare("INSERT INTO users (username, password_hash) VALUES (?, ?)").run(username, passwordHash)
-      c.prepare("INSERT INTO audit_log (actor, action, target) VALUES (?, 'user.create', ?)").run(actor, String(info.lastInsertRowid))
+      const info = c.prepare("INSERT INTO users (username, password_hash, price_fen_per_min) VALUES (?, ?, ?)").run(username, passwordHash, priceFenPerMin)
+      c.prepare("INSERT INTO audit_log (actor, action, target, detail) VALUES (?, 'user.create', ?, ?)").run(actor, String(info.lastInsertRowid), priceFenPerMin === null ? null : JSON.stringify({ price_fen_per_min: priceFenPerMin }))
       return Number(info.lastInsertRowid)
     })
   } catch (err) {
@@ -127,10 +130,30 @@ export function deviceActive(db: Db, userId: number, deviceId: number): boolean 
 }
 
 export function me(db: Db, userId: number) {
-  const u = db.prepare("SELECT id, username, balance_fen FROM users WHERE id = ?").get(userId) as { id: number; username: string; balance_fen: number } | undefined
+  const u = db.prepare("SELECT id, username, balance_fen, price_fen_per_min FROM users WHERE id = ?").get(userId) as { id: number; username: string; balance_fen: number; price_fen_per_min: number | null } | undefined
   if (!u) throw new ApiError(404, "user_not_found", "账号不存在")
   const open = db.prepare("SELECT id, status FROM interviews WHERE user_id = ? AND status = 'active'").get(userId) as { id: number; status: string } | undefined
-  return { id: Number(u.id), username: String(u.username), balanceFen: Number(u.balance_fen), openInterview: open ? { id: Number(open.id), status: String(open.status) } : null }
+  return {
+    id: Number(u.id),
+    username: String(u.username),
+    balanceFen: Number(u.balance_fen),
+    priceFenPerMin: u.price_fen_per_min == null ? null : Number(u.price_fen_per_min),
+    openInterview: open ? { id: Number(open.id), status: String(open.status) } : null
+  }
+}
+
+export function setUserPrice(db: Db, userId: number, priceFenPerMin: number | null, actor: string) {
+  if (priceFenPerMin !== null && (!Number.isInteger(priceFenPerMin) || priceFenPerMin <= 0 || priceFenPerMin > 100_000)) {
+    throw new ApiError(400, "bad_price", "单价无效")
+  }
+  return tx(db, (c) => {
+    const u = c.prepare("SELECT id FROM users WHERE id = ?").get(userId)
+    if (!u) throw new ApiError(404, "user_not_found", "账号不存在")
+    c.prepare("UPDATE users SET price_fen_per_min = ? WHERE id = ?").run(priceFenPerMin, userId)
+    c.prepare("INSERT INTO audit_log (actor, action, target, detail) VALUES (?, 'user.price', ?, ?)")
+      .run(actor, String(userId), JSON.stringify({ price_fen_per_min: priceFenPerMin }))
+    return { id: userId, priceFenPerMinute: priceFenPerMin }
+  })
 }
 
 export function topUp(db: Db, userId: number, amountFen: number, idempotencyKey: string, actor: string, note = "") {

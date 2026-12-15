@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { tx, type Db } from "./db.js"
 import type { Config } from "./config.js"
 import { ApiError, endInterview, entitlement, heartbeat, startInterview } from "./interviews.js"
-import { createUser, deviceActive, login, logout, me, refresh, topUp } from "./accounts.js"
+import { createUser, deviceActive, login, logout, me, refresh, setUserPrice, topUp } from "./accounts.js"
 import { PRICE_FEN_PER_MIN } from "./billing.js"
 import { secretEquals, verifyAccess } from "./tokens.js"
 
@@ -15,7 +15,8 @@ const bearer = (req: FastifyRequest) => {
   return h.startsWith("Bearer ") ? h.slice(7).trim() : ""
 }
 
-export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToken" | "adminToken">): FastifyInstance {
+export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToken" | "adminToken"> & { priceFenPerMin?: number }): FastifyInstance {
+  const priceFenPerMin = cfg.priceFenPerMin ?? PRICE_FEN_PER_MIN
   // trustProxy: behind nginx, req.ip is the client's address (needed for per-IP login limits).
   const app = Fastify({ logger: false, trustProxy: true, bodyLimit: 64 * 1024 })
 
@@ -66,12 +67,13 @@ export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToke
   }, async (req) => refresh(db, cfg.tokenSecret, (req.body as { refreshToken: string }).refreshToken))
 
   app.get("/v1/me", { preHandler: requireUser }, async (req) => {
-    const m = await me(db, uid(req))
-    return { ...m, priceFenPerMinute: PRICE_FEN_PER_MIN, minutesLeft: Math.floor(m.balanceFen / PRICE_FEN_PER_MIN) }
+    const { priceFenPerMin: userPrice, ...m } = await me(db, uid(req))
+    const effectivePrice = userPrice ?? priceFenPerMin
+    return { ...m, priceFenPerMinute: effectivePrice, minutesLeft: Math.floor(m.balanceFen / effectivePrice) }
   })
 
   // ------------------------------------------------------------ client: interviews
-  app.post("/v1/interviews", { preHandler: requireUser }, async (req, reply) => reply.status(201).send(await startInterview(db, uid(req), req.auth!.deviceId)))
+  app.post("/v1/interviews", { preHandler: requireUser }, async (req, reply) => reply.status(201).send(await startInterview(db, uid(req), req.auth!.deviceId, priceFenPerMin)))
   app.post("/v1/interviews/:id/heartbeat", { preHandler: requireUser, schema: { params: idParam } }, async (req) => heartbeat(db, uid(req), (req.params as { id: number }).id))
   app.post("/v1/interviews/:id/end", { preHandler: requireUser, schema: { params: idParam } }, async (req) => endInterview(db, uid(req), (req.params as { id: number }).id))
 
@@ -120,10 +122,18 @@ export function buildApp(db: Db, cfg: Pick<Config, "tokenSecret" | "internalToke
   app.post("/admin/users", {
     preHandler: admin,
     schema: { body: { type: "object", required: ["username", "password"], additionalProperties: false,
-      properties: { username: { type: "string" }, password: { type: "string", maxLength: 128 } } } }
+      properties: { username: { type: "string" }, password: { type: "string", maxLength: 128 }, priceFenPerMinute: { type: ["integer", "null"] } } } }
   }, async (req, reply) => {
-    const b = req.body as { username: string; password: string }
-    return reply.status(201).send({ id: await createUser(db, b.username.trim(), b.password, "admin") })
+    const b = req.body as { username: string; password: string; priceFenPerMinute?: number | null }
+    return reply.status(201).send({ id: await createUser(db, b.username.trim(), b.password, "admin", b.priceFenPerMinute ?? null) })
+  })
+  app.patch("/admin/users/:id/price", {
+    preHandler: admin,
+    schema: { params: idParam, body: { type: "object", required: ["priceFenPerMinute"], additionalProperties: false,
+      properties: { priceFenPerMinute: { type: ["integer", "null"] } } } }
+  }, async (req) => {
+    const b = req.body as { priceFenPerMinute: number | null }
+    return setUserPrice(db, (req.params as { id: number }).id, b.priceFenPerMinute, "admin")
   })
   app.post("/admin/users/:id/topups", {
     preHandler: admin,

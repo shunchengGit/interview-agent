@@ -5,7 +5,7 @@ import { useSettings } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 import { DeviceCheck, type CheckResult } from "./DeviceCheck"
 import { errorText } from "./hooks"
-import { Button, Field, inputClass } from "./ui"
+import { Button, Field, inputClass, money } from "./ui"
 
 /**
  * Two steps when a résumé is saved (job → device check), three on first use (job → résumé → device check).
@@ -72,9 +72,10 @@ export function NewInterviewPage({ account, onStarted, onEditResume, onContactAd
     }
   }
 
+  const priceLabel = money(account.priceFenPerMinute)
   const hint = step === "job" ? (!jd.trim() ? "请粘贴职位描述" : !role.trim() ? "请填写岗位名称" : `下一步：${NAMES[steps[idx + 1]!]}`)
     : step === "resume" ? (!resume.trim() ? "请粘贴简历" : "下一步：设备检测")
-    : error ? error : failing ? `请先处理：${blocking.join("、")}` : blocking.length ? `正在检测：${blocking.join("、")}…` : `准备就绪 · 按 ¥0.10/分钟计费`
+    : error ? error : failing ? `请先处理：${blocking.join("、")}` : blocking.length ? `正在检测：${blocking.join("、")}…` : `准备就绪 · 按 ${priceLabel}/分钟计费`
 
   const onCheckChange = useCallback((r: CheckResult) => setChecks(r), [])
 
@@ -84,7 +85,7 @@ export function NewInterviewPage({ account, onStarted, onEditResume, onContactAd
       <div className="mx-auto w-[min(680px,100%)]">
         <h1 className="mb-1 text-center text-2xl font-bold text-[#123b7a]">新建面试</h1>
         <p className="mb-5 text-center text-[13px] text-[#6f7887]">
-          {steps.length === 2 ? "填写岗位、检测设备，就能开始。按 ¥0.1/分钟计费，回答不另收费" : "第一次使用需要填写简历，以后会自动使用。按 ¥0.1/分钟计费"}
+          {steps.length === 2 ? `填写岗位、检测设备，就能开始。按 ${priceLabel}/分钟计费，回答不另收费` : `第一次使用需要填写简历，以后会自动使用。按 ${priceLabel}/分钟计费`}
         </p>
 
         <ol className="mb-4 flex items-center justify-center">

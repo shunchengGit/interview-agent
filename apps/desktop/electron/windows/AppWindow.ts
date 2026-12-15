@@ -1,18 +1,16 @@
-import { app, BrowserWindow, screen, type WebContents } from "electron"
+import { app, BrowserWindow, type WebContents } from "electron"
 import path from "node:path"
 import type { EventChannel, EventMap } from "../../shared/ipc"
-import { APP_COMPACT, WINDOW_SPEC } from "./config"
+import { WINDOW_SPEC } from "./config"
 
 /**
  * interview-agent's main window: a normal, decorated app window with the sidebar and pages.
  *
  * Screen-share hiding (the stealth setting): other apps' captures and recordings
- * leave the window out, and Mission Control does not show it. Compact mode shrinks it to a small
- * always-on-top window that shows only the answers, for use next to the meeting app.
+ * leave the window out, and Mission Control does not show it.
  */
 export class AppWindow {
   private win: BrowserWindow | null = null
-  private normalBounds: Electron.Rectangle | null = null
   /** Contents protected from screen capture. Mirrors the persisted stealth setting. */
   private stealth = true
   /** Window opacity while stealth is on (1 = solid). */
@@ -89,25 +87,6 @@ export class AppWindow {
     this.opacity = opacity
     const win = this.get()
     if (win) this.applyOpacity(win)
-  }
-
-  setCompact(on: boolean): void {
-    const win = this.get()
-    if (!win) return
-    const spec = WINDOW_SPEC
-    if (on) {
-      if (!this.normalBounds) this.normalBounds = win.getBounds()
-      win.setMinimumSize(APP_COMPACT.minWidth, APP_COMPACT.minHeight)
-      const area = screen.getDisplayMatching(win.getBounds()).workArea
-      // Top-right corner, clear of the meeting app's own controls.
-      win.setBounds({ x: area.x + area.width - APP_COMPACT.width - 24, y: area.y + 48, width: APP_COMPACT.width, height: APP_COMPACT.height }, true)
-      win.setAlwaysOnTop(true, "floating")
-    } else {
-      win.setAlwaysOnTop(false)
-      win.setMinimumSize(spec.minWidth, spec.minHeight)
-      if (this.normalBounds) win.setBounds(this.normalBounds, true)
-      this.normalBounds = null
-    }
   }
 
   private create(): BrowserWindow {

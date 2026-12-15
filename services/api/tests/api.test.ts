@@ -12,7 +12,7 @@ let app: FastifyInstance
 const admin = { "x-admin-token": SECRETS.adminToken }
 const auth = (token: string) => ({ authorization: `Bearer ${token}` })
 
-async function call(method: "GET" | "POST", url: string, opts: { headers?: Record<string, string>; body?: unknown } = {}) {
+async function call(method: "GET" | "POST" | "PATCH", url: string, opts: { headers?: Record<string, string>; body?: unknown } = {}) {
   const res = await app.inject({ method, url, headers: opts.headers, payload: opts.body as object | undefined })
   return { status: res.statusCode, body: res.json() as any }
 }
@@ -36,7 +36,7 @@ describe.skipIf(!hasDb)("api against SQLite", () => {
   beforeEach(async () => {
     await app?.close(); db?.close()
     db = freshDb()
-    app = buildApp(db, SECRETS)
+    app = buildApp(db, { ...SECRETS, priceFenPerMin: 10 })
   })
   afterAll(async () => { await app?.close(); db?.close() })
 
@@ -210,6 +210,45 @@ describe.skipIf(!hasDb)("api against SQLite", () => {
       for (const amountFen of [0, -100, 1.5]) {
         expect((await call("POST", `/admin/users/${a.userId}/topups`, { headers: admin, body: { amountFen, idempotencyKey: `k${amountFen}` } })).status).toBe(400)
       }
+    })
+  })
+
+  describe("default pricing", () => {
+    it("defaults to 30 fen/min when priceFenPerMin is omitted", async () => {
+      await app.close()
+      app = buildApp(db, SECRETS)
+      const a = await userWith(100)
+      const me = await call("GET", "/v1/me", { headers: auth(a.token) })
+      expect(me.body).toMatchObject({ priceFenPerMinute: 30, minutesLeft: 3 })
+      const s = await call("POST", "/v1/interviews", { headers: auth(a.token) })
+      expect(s.status).toBe(201)
+      expect(s.body).toMatchObject({ status: "active", billedMinutes: 1, costFen: 30, balanceFen: 70 })
+    })
+
+    it("supports per-user priceFenPerMinute on create and update", async () => {
+      await app.close()
+      app = buildApp(db, SECRETS)
+      const created = await call("POST", "/admin/users", { headers: admin, body: { username: "vip", password: "password123", priceFenPerMinute: 15 } })
+      expect(created.status).toBe(201)
+      const uid = created.body.id as number
+      await call("POST", `/admin/users/${uid}/topups`, { headers: admin, body: { amountFen: 100, idempotencyKey: "vip-1" } })
+      const tok = (await call("POST", "/v1/auth/login", { body: { username: "vip", password: "password123" } })).body.accessToken as string
+
+      expect((await call("GET", "/v1/me", { headers: auth(tok) })).body).toMatchObject({ priceFenPerMinute: 15, minutesLeft: 6 })
+      const s = await call("POST", "/v1/interviews", { headers: auth(tok) })
+      expect(s.status).toBe(201)
+      expect(s.body).toMatchObject({ billedMinutes: 1, costFen: 15, balanceFen: 85 })
+      await call("POST", `/v1/interviews/${s.body.id}/end`, { headers: auth(tok) })
+
+      // Update to 20 fen/min, then reset to null (falls back to server default 30)
+      const p1 = await call("PATCH", `/admin/users/${uid}/price`, { headers: admin, body: { priceFenPerMinute: 20 } })
+      expect(p1.status).toBe(200)
+      expect(p1.body).toEqual({ id: uid, priceFenPerMinute: 20 })
+      expect((await call("GET", "/v1/me", { headers: auth(tok) })).body).toMatchObject({ priceFenPerMinute: 20, minutesLeft: 4 })
+
+      const p2 = await call("PATCH", `/admin/users/${uid}/price`, { headers: admin, body: { priceFenPerMinute: null } })
+      expect(p2.status).toBe(200)
+      expect((await call("GET", "/v1/me", { headers: auth(tok) })).body).toMatchObject({ priceFenPerMinute: 30, minutesLeft: 2 })
     })
   })
 })
