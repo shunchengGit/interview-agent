@@ -9,7 +9,7 @@ import { PANEL_HTML } from "./lanPanel"
 /**
  * A lightweight HTTP/SSE server on the LAN that serves a real-time interview panel to phones/tablets.
  *
- * - SSE (Server-Sent Events) pushes transcript (interim + final), answers (with paired question), and billing updates
+ * - SSE (Server-Sent Events) pushes transcript (interim + final), answers (with paired question), and timer updates
  * - HTTP POST /command handles control actions (end, screenshot, answer-last, ask, toggle-window)
  * - A random token in the URL prevents unauthorized access on the local network
  */
@@ -171,13 +171,10 @@ export class LanServer {
     const view = this.deps.getView()
     this.broadcast("state", {
       role: view.setup?.role ?? "面试",
-      billing: {
-        status: view.billing.status,
-        elapsedSeconds: view.billing.elapsedSeconds,
-        billedMinutes: view.billing.billedMinutes,
-        costFen: view.billing.costFen,
-        balanceFen: view.billing.balanceFen,
-        endReason: view.billing.endReason
+      timer: {
+        status: view.timer.status,
+        elapsedSeconds: view.timer.elapsedSeconds,
+        endReason: view.timer.endReason
       },
       session: { status: view.session.status },
       starting: view.starting,
@@ -299,13 +296,10 @@ export class LanServer {
         const view = this.deps.getView()
         const init = {
           role: view.setup?.role ?? "面试",
-          billing: {
-            status: view.billing.status,
-            elapsedSeconds: view.billing.elapsedSeconds,
-            billedMinutes: view.billing.billedMinutes,
-            costFen: view.billing.costFen,
-            balanceFen: view.billing.balanceFen,
-            endReason: view.billing.endReason
+          timer: {
+            status: view.timer.status,
+            elapsedSeconds: view.timer.elapsedSeconds,
+            endReason: view.timer.endReason
           },
           session: { status: view.session.status },
           starting: view.starting,

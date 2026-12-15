@@ -3,6 +3,7 @@ import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
 import {
+  DEFAULT_LLM_CONFIG,
   DEFAULT_PROMPT,
   DEFAULT_SETTINGS,
   DEFAULT_SHORTCUTS,
@@ -10,6 +11,7 @@ import {
   LEGACY_DEFAULT_SHORTCUTS,
   RETIRED_DEFAULT_SHORTCUTS,
   LEGACY_DEFAULT_SYSTEM_PROMPTS,
+  type LlmConfig,
   type Prompt,
   type Settings,
   type SettingsView,
@@ -38,11 +40,20 @@ export class SettingsStore extends EventEmitter {
   }
 
   get(): Settings {
-    return { ...this.data, prompts: this.data.prompts.map((p) => ({ ...p })) }
+    return {
+      ...this.data,
+      llm: { ...this.data.llm },
+      prompts: this.data.prompts.map((p) => ({ ...p }))
+    }
   }
 
   update(patch: Partial<Settings>): Settings {
-    const next = normalize({ ...this.data, ...patch })
+    const merged: Settings = {
+      ...this.data,
+      ...patch,
+      llm: patch.llm ? { ...this.data.llm, ...patch.llm } : this.data.llm
+    }
+    const next = normalize(merged)
     this.data = next
     this.persist()
     this.emit("change", this.get())
@@ -146,12 +157,26 @@ export function normalize(s: Settings): Settings {
     // custom ones stay.
     if (typeof v === "string" && v.trim() !== LEGACY_DEFAULT_SHORTCUTS[key] && v.trim() !== RETIRED_DEFAULT_SHORTCUTS[key]) shortcuts[key] = v.trim()
   }
+  const cleanStr = (v: unknown, fallback = "") => (typeof v === "string" ? v.trim() : fallback)
+  const rawLlm = (s.llm && typeof s.llm === "object" ? s.llm : {}) as Partial<LlmConfig>
+  const llm: LlmConfig = {
+    baseUrl: cleanStr(rawLlm.baseUrl, DEFAULT_LLM_CONFIG.baseUrl),
+    apiKey: cleanStr(rawLlm.apiKey, DEFAULT_LLM_CONFIG.apiKey),
+    model: cleanStr(rawLlm.model, DEFAULT_LLM_CONFIG.model),
+    visionModel: cleanStr(rawLlm.visionModel, DEFAULT_LLM_CONFIG.visionModel),
+    visionBaseUrl: cleanStr(rawLlm.visionBaseUrl, DEFAULT_LLM_CONFIG.visionBaseUrl),
+    visionApiKey: cleanStr(rawLlm.visionApiKey, DEFAULT_LLM_CONFIG.visionApiKey),
+    verifiedKey: cleanStr(rawLlm.verifiedKey, ""),
+    verifiedAt: typeof rawLlm.verifiedAt === "number" && Number.isFinite(rawLlm.verifiedAt) ? rawLlm.verifiedAt : null,
+    verifiedLatencyMs: typeof rawLlm.verifiedLatencyMs === "number" && Number.isFinite(rawLlm.verifiedLatencyMs) ? rawLlm.verifiedLatencyMs : null
+  }
   return {
     ...s,
     deviceId: typeof s.deviceId === "string" && /^[a-zA-Z0-9_-]{8,64}$/.test(s.deviceId) ? s.deviceId : "",
     prompts: prompts.length > 0 ? prompts : [DEFAULT_PROMPT],
     activePromptId,
     shortcuts,
+    llm,
     cloud: null,
     resume: typeof s.resume === "string" ? s.resume : "",
     lastJd: typeof s.lastJd === "string" ? s.lastJd : "",

@@ -1,9 +1,7 @@
 import OpenAI from "openai"
-import { relayHttpUrl } from "../../shared/relay"
-import { getLanguage, type LanguageCode } from "../../shared/types"
-import { RELAY_TASK_HEADER } from "../../../../packages/contract/src/index"
+import { getLanguage, type LanguageCode, type LlmConfig } from "../../shared/types"
+import type { LlmTestResult } from "../../shared/ipc"
 import type { SettingsStore } from "./settings"
-import { t } from "../../shared/i18n"
 
 export interface LlmMessage {
   role: "system" | "user" | "assistant"
@@ -15,45 +13,69 @@ export interface LlmResult {
   tokens: number
 }
 
-/**
- * What a request is for. The relay picks the model for each task from its own config
- * (and falls back on its own), so changing models never needs an app release.
- */
 export type LlmTask = "answer" | "auto" | "vision"
 
-/** The wire format needs a model name; the relay ignores it. */
-const RELAY_MODEL = "relay"
+/** Normalize user-entered OpenAI-compatible base URLs. */
+export function normalizeBaseUrl(raw: string): string {
+  let url = raw.trim().replace(/\/+$/, "")
+  if (!url) return ""
+  url = url.replace(/\/chat\/completions$/i, "")
+  return url.replace(/\/+$/, "")
+}
+
+/** Local endpoints (e.g. Ollama, LM Studio, vLLM) do not require an API key. */
+export function isLocalBaseUrl(raw: string): boolean {
+  try {
+    const { hostname } = new URL(normalizeBaseUrl(raw))
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "0.0.0.0"
+  } catch {
+    return false
+  }
+}
+
+/** Check whether the minimum required fields for chat requests are present. */
+export function validateLlmConfig(cfg: Pick<LlmConfig, "baseUrl" | "apiKey" | "model">): { ok: boolean; error?: string } {
+  const baseUrl = normalizeBaseUrl(cfg.baseUrl)
+  if (!baseUrl) return { ok: false, error: "请先在「模型配置」中填写 API 地址（Base URL）。" }
+  try {
+    const parsed = new URL(baseUrl)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, error: "API 地址必须以 http:// 或 https:// 开头。" }
+    }
+  } catch {
+    return { ok: false, error: "API 地址格式无效，请检查后重试。" }
+  }
+  if (!cfg.model.trim()) return { ok: false, error: "请先在「模型配置」中填写模型名称。" }
+  if (!cfg.apiKey.trim() && !isLocalBaseUrl(baseUrl)) {
+    return { ok: false, error: "请先在「模型配置」中填写 API Key。" }
+  }
+  return { ok: true }
+}
 
 /**
- * Chat and vision through the relay. The relay holds the provider keys; the app carries the user's
- * access token.
+ * Direct OpenAI-compatible LLM client. Reads configuration dynamically from SettingsStore so
+ * edits take effect immediately without restarting the app.
  */
 export class Llm {
-  private readonly relay: OpenAI
+  private cachedKey = ""
+  private cachedClient: OpenAI | null = null
 
-  constructor(
-    private readonly settings: Pick<SettingsStore, "get" | "deviceId" | "appVersion">,
-    relayUrl = process.env.IGPT_RELAY_URL || undefined,
-    /** The signed-in user's access token. When given, it is sent on every relay request. */
-    private readonly accessToken?: () => Promise<string>
-  ) {
-    this.relay = new OpenAI({
-      apiKey: "unused",
-      baseURL: `${relayHttpUrl(relayUrl)}/v1`,
+  constructor(private readonly settings: Pick<SettingsStore, "get">) {}
+
+  private clientFor(baseUrl: string, apiKey: string): OpenAI {
+    const normalized = normalizeBaseUrl(baseUrl)
+    const key = apiKey.trim() || (isLocalBaseUrl(normalized) ? "local" : "")
+    const cacheKey = `${normalized}\0${key}`
+    if (this.cachedClient && this.cachedKey === cacheKey) return this.cachedClient
+    const client = new OpenAI({
+      apiKey: key,
+      baseURL: normalized,
       maxRetries: 1,
       timeout: 90_000
     })
-  }
-
-  /** Per-request auth for the relay: the user's access token (refreshed when near expiry) and the task. */
-  private async relayHeaders(task: LlmTask): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {
-      "X-Device-Id": this.settings.deviceId(),
-      "X-Meetingly-Client": this.settings.appVersion(),
-      [RELAY_TASK_HEADER]: task
-    }
-    if (this.accessToken) headers.Authorization = `Bearer ${await this.accessToken()}`
-    return headers
+    this.cachedKey = cacheKey
+    this.cachedClient = client
+    return client
   }
 
   languageInstruction(code?: LanguageCode): string {
@@ -61,87 +83,109 @@ export class Llm {
   }
 
   /** Chat completion; streams through `onChunk` when provided. */
-  async chat(messages: LlmMessage[], onChunk?: (delta: string) => void, task: LlmTask = "answer"): Promise<LlmResult> {
-    const headers = await this.relayHeaders(task)
-    try {
-      if (!onChunk) {
-        const res = await this.relay.chat.completions.create({ model: RELAY_MODEL, messages }, { headers })
-        return { text: res.choices[0]?.message?.content ?? "", tokens: res.usage?.total_tokens ?? 0 }
-      }
-      const stream = await this.relay.chat.completions.create(
-        { model: RELAY_MODEL, messages, stream: true, stream_options: { include_usage: true } },
-        { headers }
-      )
-      let text = ""
-      let tokens = 0
-      for await (const chunk of stream) {
-        const delta = chunk.choices[0]?.delta?.content
-        if (delta) {
-          text += delta
-          onChunk(delta)
-        }
-        if (chunk.usage?.total_tokens) tokens = chunk.usage.total_tokens
-      }
-      return { text, tokens }
-    } catch (err) {
-      throw err
+  async chat(messages: LlmMessage[], onChunk?: (delta: string) => void, _task: LlmTask = "answer"): Promise<LlmResult> {
+    const cfg = this.settings.get().llm
+    const check = validateLlmConfig(cfg)
+    if (!check.ok) throw new Error(check.error)
+
+    const client = this.clientFor(cfg.baseUrl, cfg.apiKey)
+    const model = cfg.model.trim()
+
+    if (!onChunk) {
+      const res = await client.chat.completions.create({ model, messages })
+      return { text: res.choices[0]?.message?.content ?? "", tokens: res.usage?.total_tokens ?? 0 }
     }
+
+    const stream = await client.chat.completions.create({ model, messages, stream: true })
+    let text = ""
+    let tokens = 0
+    for await (const chunk of stream) {
+      const delta = chunk.choices[0]?.delta?.content
+      if (delta) {
+        text += delta
+        onChunk(delta)
+      }
+      if (chunk.usage?.total_tokens) tokens = chunk.usage.total_tokens
+    }
+    return { text, tokens }
   }
 
-  /** Describe a JPEG screenshot. */
-  async vision(base64Jpeg: string, prompt: string, system?: string): Promise<LlmResult> {
-    const headers = await this.relayHeaders("vision")
-    const res = await this.relay.chat.completions.create(
-      {
-        model: RELAY_MODEL,
+  /** Describe an image (screenshot or resume image) using the vision model (or primary model when unset). */
+  async vision(base64Image: string, prompt: string, system?: string, mimeType = "image/jpeg"): Promise<LlmResult> {
+    const cfg = this.settings.get().llm
+    const effective = {
+      baseUrl: cfg.visionBaseUrl.trim() || cfg.baseUrl,
+      apiKey: cfg.visionApiKey.trim() || cfg.apiKey,
+      model: cfg.visionModel.trim() || cfg.model
+    }
+    const check = validateLlmConfig(effective)
+    if (!check.ok) throw new Error(check.error)
+
+    const client = this.clientFor(effective.baseUrl, effective.apiKey)
+    try {
+      const res = await client.chat.completions.create({
+        model: effective.model.trim(),
         messages: [
           ...(system ? [{ role: "system" as const, content: system }] : []),
           {
             role: "user",
             content: [
               { type: "text", text: prompt },
-              { type: "image_url", image_url: { url: `data:image/jpeg;base64,${base64Jpeg}` } }
+              { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64Image}` } }
             ]
           }
         ]
-      },
-      { headers }
-    )
-    return { text: res.choices[0]?.message?.content ?? "", tokens: res.usage?.total_tokens ?? 0 }
+      })
+      return { text: res.choices[0]?.message?.content ?? "", tokens: res.usage?.total_tokens ?? 0 }
+    } catch (err) {
+      const status = (err as { status?: number })?.status
+      const msg = err instanceof Error ? err.message : String(err)
+      if (status === 400 && /image|vision|multimodal|content.*array|unknown variant/i.test(msg)) {
+        throw new Error(`当前模型（${effective.model.trim()}）不支持图片输入，请在「模型配置」中配置视觉模型。`)
+      }
+      throw err
+    }
+  }
+
+  /** Verify that the configured (or candidate) endpoint, key, and model can serve a minimal completion. */
+  async testConnection(override?: Partial<LlmConfig>): Promise<LlmTestResult> {
+    const current = this.settings.get().llm
+    const cfg: LlmConfig = { ...current, ...override }
+    const check = validateLlmConfig(cfg)
+    if (!check.ok) return { ok: false, latencyMs: null, error: check.error ?? "配置不完整" }
+
+    const t0 = Date.now()
+    try {
+      const client = new OpenAI({
+        apiKey: cfg.apiKey.trim() || (isLocalBaseUrl(cfg.baseUrl) ? "local" : ""),
+        baseURL: normalizeBaseUrl(cfg.baseUrl),
+        maxRetries: 0,
+        timeout: 15_000
+      })
+      await client.chat.completions.create({
+        model: cfg.model.trim(),
+        messages: [{ role: "user", content: "hi" }],
+        max_tokens: 1
+      })
+      return { ok: true, latencyMs: Date.now() - t0, error: null }
+    } catch (err) {
+      return { ok: false, latencyMs: null, error: describeLlmError(err) }
+    }
   }
 }
 
-/** Turn relay / network failures into something a person can act on. */
-export function describeRelayError(err: unknown): string {
+/** Turn API / network failures into actionable user-facing messages. */
+export function describeLlmError(err: unknown): string {
   const status = (err as { status?: number })?.status
-  const relay = (err as { error?: RelayError })?.error
-  if (relay?.code && relay.message) return relayMessage(relay)
   const message = err instanceof Error ? err.message : String(err)
-  if (status === 401) return t("登录已过期，请重新登录。")
-  if (status === 429) return t("请求过于频繁，请稍候。")
-  if (status === 402) return t("服务暂时不可用，请稍后再试。")
-  if (status && status >= 500) return t("服务暂时不可用，请稍后再试。")
-  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|network|Connection error/i.test(message)) return t("无法连接服务，请检查网络。")
-  return message
-}
-
-interface RelayError {
-  code: string
-  message: string
-}
-
-/** The relay's limit and sign-in errors in the interface language (its own words otherwise). */
-function relayMessage(e: RelayError): string {
-  switch (e.code) {
-    case "unauthorized":
-      return t("登录已过期，请重新登录。")
-    case "no_active_interview":
-      return t("没有进行中的面试或余额不足。")
-    case "rate_limited":
-      return t("请求过于频繁，请稍候。")
-    case "bad_request":
-      return t("请求格式错误。")
-    default:
-      return e.message
+  if (status === 401) return "API Key 无效或未授权，请在「模型配置」中检查 Key。"
+  if (status === 402) return "模型服务商账户余额不足，请检查你的 API 额度。"
+  if (status === 403) return "API 访问被拒绝，请检查 Key 权限或模型白名单。"
+  if (status === 404) return "接口地址或模型名称不存在，请检查 Base URL 和模型名。"
+  if (status === 429) return "请求触发限流或配额不足，请稍后重试。"
+  if (status && status >= 500) return `模型服务暂时不可用（HTTP ${status}），请稍后再试。`
+  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|network|Connection error/i.test(message)) {
+    return "无法连接到模型服务，请检查网络、代理或 API 地址。"
   }
+  return message
 }

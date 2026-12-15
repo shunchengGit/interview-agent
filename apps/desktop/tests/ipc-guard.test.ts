@@ -23,4 +23,11 @@ describe("IPC boundaries", () => {
     }
     expect(rendererSettingsPatch({ autoLaunch: false })).toEqual({ autoLaunch: false })
   })
+  it("allows llm config objects and rejects malformed llm values", () => {
+    const llm = { baseUrl: "https://api.deepseek.com/v1", apiKey: "sk-123", model: "deepseek-chat" }
+    expect(rendererSettingsPatch({ llm })).toEqual({ llm })
+    for (const bad of [null, "str", 123, []]) {
+      expect(() => rendererSettingsPatch({ llm: bad })).toThrow("expected an object")
+    }
+  })
 })

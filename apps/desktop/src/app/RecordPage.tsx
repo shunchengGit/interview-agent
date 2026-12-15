@@ -2,9 +2,9 @@ import { useState } from "react"
 import type { Meeting } from "@shared/types"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { Button, duration, Modal, money } from "./ui"
+import { Button, duration, Modal } from "./ui"
 
-/** One saved interview: what was said, how long, what it cost. Stored on this computer only. */
+/** One saved interview: what was said and how long it ran. Stored on this computer only. */
 export function RecordPage({ meeting, onDeleted }: { meeting: Meeting; onDeleted: () => void }) {
   const [confirm, setConfirm] = useState(false)
   const when = new Date(meeting.startTime).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })
@@ -20,7 +20,7 @@ export function RecordPage({ meeting, onDeleted }: { meeting: Meeting; onDeleted
       <div className="mb-6 mt-4 flex gap-7">
         <Stat label="时间" value={when} />
         <Stat label="时长" value={duration(seconds)} />
-        <Stat label="费用" value={money(meeting.billing?.costFen)} />
+        <Stat label="对话" value={`${meeting.transcript.length} 条`} />
       </div>
       <div className="flex max-w-[780px] flex-col gap-2.5">
         {meeting.transcript.length === 0 && <div className="text-sm text-[#6f7887]">这场面试没有转写内容</div>}

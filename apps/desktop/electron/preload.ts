@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron"
+import { contextBridge, ipcRenderer, webUtils } from "electron"
 import { EVENT_CHANNELS, INVOKE_CHANNELS, type RendererApi } from "../shared/ipc"
 
 const invokeSet = new Set<string>(INVOKE_CHANNELS)
@@ -14,6 +14,9 @@ const api: RendererApi = {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload as never)
     ipcRenderer.on(channel, wrapped)
     return () => ipcRenderer.removeListener(channel, wrapped)
+  },
+  getFilePath: (file: File) => {
+    try { return webUtils.getPathForFile(file) } catch { return "" }
   },
   platform: process.platform
 }
