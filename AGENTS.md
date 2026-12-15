@@ -4,238 +4,128 @@ This file provides guidance to AI agents working in this repository.
 
 ## 项目概述
 
-interview-agent 是一个 macOS 桌面应用，在真实面试中实时辅助：本地转写面试官的声音，自动用 AI 生成回答。基于 Meetingly（Apache-2.0）导入后重写，上游代码已不再合并。
+interview-agent（面试助手）是一个 macOS 桌面应用，在真实面试中实时辅助：本地离线转写面试官与候选人的声音，直连用户自备的 OpenAI 兼容大模型 API（BYOK）自动生成回答，支持截图解题与局域网手机端同步面板。基于 Meetingly（Apache-2.0）导入后深度重写，上游代码已不再合并。
 
-**服务器**：`<server-ip>`（CentOS Stream 9），通过 SSH（`root`，密钥认证）管理。部署了 nginx（443 公网入口）反代 interview-agent 的 api（8091）和 relay（8090），以及 9router（20128）、cost-controller（20130）等其他服务。
-
-**域名**：`interview-agent.example.com`（Let's Encrypt 证书），`/api/` → 8091，`/relay/` → 8090。
+> **架构分支说明**：
+> - `master`（当前分支）：**纯单机本地直连版（BYOK）**，彻底移除了账号登录、服务端计费与中转依赖，所有配置与面试记录仅存于本机。
+> - `archive/account-billing`：归档保存了重构前的完整账号与按分钟计费版本（含 `services/api` + `services/relay` 联动）。
 
 ## 目录结构
 
-```
-apps/desktop/          Electron 桌面客户端（TypeScript + React + Tailwind）
-services/api/          账号、计费、面试状态（Fastify + node:sqlite）
-services/relay/        模型网关（纯 .mjs，转发 DeepSeek）
-services/mock/         假数据服务（开发用，api + relay 合一）
-packages/contract/     客户端与服务端共享的 API 契约类型
-infra/nginx/           nginx 配置（interview-agent.conf）
-infra/systemd/         systemd unit（interview-api、interview-relay、interview-backup）
-infra/backup/          SQLite 备份脚本
-docs/                  运维文档
+```text
+apps/desktop/          Electron 桌面客户端（TypeScript + React 19 + Tailwind 3 + Vite 8）
+prototype/             手机端局域网面板原型（lan-panel.html 与 electron/services/lanPanel.ts 单源同步）
+docs/                  客户端与历史服务端文档
+services/api/          [归档] 原账号、计费、面试状态服务（Fastify + node:sqlite）
+services/relay/        [归档] 原模型转发网关（纯 .mjs）
+services/mock/         [归档] 原本地联调用假数据服务
+packages/contract/     [归档] 原客户端与服务端契约类型
+infra/                 [归档] 原服务器 nginx / systemd / backup 配置
 ```
 
-## 技术栈
+## 客户端技术栈
 
 | 组件 | 技术 |
 |---|---|
-| 桌面客户端 | Electron 44 + React 18 + Tailwind 3 + Vite 8 |
-| 语音识别 | transcribe.cpp（Nemotron 实时 + Qwen3-ASR 精修，Metal GPU） |
-| api | Fastify 5 + `node:sqlite`（Node 22 内置，零依赖） |
-| relay | 纯 `.mjs`，无框架，转发 OpenAI 兼容接口 |
-| 模型 | DeepSeek（`deepseek-flash`，通过 relay） |
-| 数据库 | SQLite（WAL 模式，`/var/lib/interview-agent/interview.db`） |
-| 部署 | systemd + nginx + Let's Encrypt |
-
-## 本地开发
-
-```bash
-# 一键启动 mock + relay + 客户端
-cd apps/desktop && bash scripts/start-dev.sh
-
-# 或分开启动
-cd services/mock && npm start          # mock api + relay on :8787
-cd services/relay && node relay.mjs    # real relay on :8090（需设环境变量）
-cd apps/desktop && npm run dev         # Vite + Electron（系统声音不可用）
-
-# 打包
-cd apps/desktop && npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir
-codesign --force --deep --sign - release/mac-arm64/面试助手.app
-```
-
-**⚠️ 系统声音限制**：从终端启动 Electron 拿不到系统声音（macOS 把权限算在终端头上）。必须从访达双击 `.app` 启动。
-
-## 测试
-
-```bash
-# api（54 个测试，需要 Node 22+）
-cd services/api && npm test
-
-# relay（20 个测试）
-cd services/relay && node --test
-
-# desktop（86 个测试）
-cd apps/desktop && npm test
-
-# 类型检查
-cd apps/desktop && npm run typecheck
-cd services/api && npm run typecheck
-```
-
-## 服务器部署
-
-### 服务管理
-
-```bash
-ssh root@<server-ip>
-
-# 重启
-systemctl restart interview-api interview-relay
-
-# 查看日志
-journalctl -u interview-api --no-pager -n 20
-journalctl -u interview-relay --no-pager -n 20
-
-# 备份（每天 03:20 自动，手动触发）
-systemctl start interview-backup.service
-ls /var/lib/interview-agent/backups/
-```
-
-### 更新部署
-
-```bash
-# 本地构建
-cd services/api && npm run build
-cd apps/desktop && npm run build
-
-# 打包上传（COPYFILE_DISABLE 避免 macOS 的 ._ 文件）
-COPYFILE_DISABLE=1 tar czf /tmp/ia-update.tar.gz \
-  services/api/dist services/api/migrations \
-  services/relay/relay.mjs services/relay/models.mjs
-scp /tmp/ia-update.tar.gz root@<server-ip>:/tmp/
-
-# 服务器上解压并重启
-ssh root@<server-ip> "cd /opt/interview-agent && rm -rf services/api/dist && tar xzf /tmp/ia-update.tar.gz && systemctl restart interview-api interview-relay"
-```
-
-### 管理操作（SSH 到服务器后执行）
-
-```bash
-# 建号
-curl -X POST http://127.0.0.1:8091/admin/users \
-  -H "x-admin-token: $(cat /root/.interview-agent-admin-token)" \
-  -H 'content-type: application/json' \
-  -d '{"username":"xxx","password":"xxxxxxxx"}'
-
-# 充值
-curl -X POST http://127.0.0.1:8091/admin/users/1/topups \
-  -H "x-admin-token: $(cat /root/.interview-agent-admin-token)" \
-  -H 'content-type: application/json' \
-  -d '{"amountFen":2000,"idempotencyKey":"topup-001"}'
-```
-
-## API 端点
-
-### 客户端 → api（`https://interview-agent.example.com/api/`）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/health` | 健康检查 |
-| POST | `/v1/auth/login` | 登录，返回 access + refresh token |
-| POST | `/v1/auth/refresh` | 刷新 access token（refresh token 旋转） |
-| GET | `/v1/me` | 账号信息 + 余额 + 进行中的面试 |
-| POST | `/v1/interviews` | 开始面试（计费第 1 分钟） |
-| POST | `/v1/interviews/:id/heartbeat` | 心跳（每 30 秒，计费后续分钟） |
-| POST | `/v1/interviews/:id/end` | 结束面试 |
-
-### relay → api（仅内网，`x-internal-token` 鉴权）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/internal/entitlement` | relay 每次模型请求前检查：面试进行中 + 余额够 |
-| POST | `/internal/usage` | relay 每 5 分钟推送当日 token 用量 |
-
-### 管理（仅 SSH，公网 404）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/admin/users` | 建号 |
-| POST | `/admin/users/:id/topups` | 充值（幂等键） |
-
-### relay（`https://interview-agent.example.com/relay/`）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/health` | 健康检查 + 模型配置 |
-| POST | `/v1/chat/completions` | OpenAI 兼容，流式转发到 DeepSeek |
+| 桌面客户端 | Electron 44 + React 19 + Tailwind 3 + Vite 8 |
+| 语音识别 | `transcribe.cpp`（Nemotron 实时 + Qwen3-ASR 精修，Metal GPU） |
+| 大模型直连 | 官方 `openai` SDK（动态读取本机 `settings.llm`，兼容任意 OpenAI 协议服务商及本地 Ollama） |
+| 简历解析 | `unpdf`（PDF）+ `mammoth`（Word `.docx`）+ UTF-8（MD/TXT）+ 视觉模型（PNG/JPG/WebP） |
+| 本地存储 | JSON 原子写入（`settings.json` `0o600` 权限，`meetings/<id>.json` 按场拆分） |
 
 ## 客户端架构
 
-```
-electron/main.ts          入口，组装所有服务
-electron/windows/AppWindow.ts   主窗口（屏幕共享隐藏、透明度、紧凑模式）
-electron/menuBar.ts       菜单栏图标（Tray）
-electron/shortcuts.ts     全局快捷键（⌘⇧S 截图、⌘L 录音）
-electron/services/
-  account.ts              登录、token 刷新、session 持久化
-  billing.ts              计费（start/heartbeat/end + closeStale）
-  interview.ts            面试控制器（billing + session + chat 统一启停）
-  session.ts              录音会话（本地转写 + 精修）
-  chat.ts                 AI 对话（自动回答 + 截图回答）
-  llm.ts                  模型调用（通过 relay）
-  asrModel.ts             语音模型下载管理
-  refine.ts               精修模型（Qwen3-ASR，Metal GPU）
-  localAsr.ts             本地 ASR socket（worker 进程）
-  settings.ts             设置持久化
-  meetings.ts             面试记录存储（按场拆分为 meetings/<id>.json，兼容旧 meetings.json 自动迁移）
-  secretBox.ts            refresh token 编码（base64，非加密）
-  capture.ts              截图
-  lanServer.ts            局域网手机端实时面板（HTTP + SSE，默认 9527 端口）
-  lanPanel.ts             手机端面板 HTML 单源模板（与 prototype/lan-panel.html 同步）
-src/app/                  React 页面
-  AppWindow.tsx            主窗口（侧边栏 + 页面路由）
-  LoginPage.tsx            登录
-  NewInterviewPage.tsx     新建面试（岗位 + 简历 + 设备检测）
-  InterviewPage.tsx        面试中（转写 + 回答）
-  RecordPage.tsx           面试记录详情
-  AccountPage.tsx          账户与设置
-  DeviceCheck.tsx          设备检测（麦克风 + 系统声音 + 模型 + 网络）
+```text
+apps/desktop/
+├── shared/
+│   ├── types.ts              共享类型、LlmConfig、isLlmConfigured / llmConfigSignature / isLlmVerified / isLikelyTextOnlyModel
+│   ├── interview.ts          本地面试计时状态（InterviewTimerState）、InterviewSetup、InterviewView
+│   ├── ipc.ts                IPC 通道单一真相源（InvokeMap / EventMap / RendererApi）
+│   └── i18n.ts               多语言工具
+├── electron/
+│   ├── main.ts               主进程入口，组装所有本地服务（无账号/计费依赖）
+│   ├── preload.ts            预加载脚本，暴露 window.api（含 webUtils.getPathForFile 拖拽路径解析）
+│   ├── ipc/
+│   │   ├── index.ts          设置、录音、聊天、ASR、屏幕权限、LAN 通道
+│   │   ├── app.ts            面试、历史记录、llm:test、resume:pick-file / resume:import-file
+│   │   └── guard.ts          trustedFrame 校验与 rendererSettingsPatch 字段白名单（含 llm）
+│   ├── windows/AppWindow.ts  主窗口（屏幕共享隐藏、透明度）
+│   ├── menuBar.ts            菜单栏图标（Tray）
+│   ├── shortcuts.ts          全局快捷键（⌘⇧S 截图、⌘L 录音）
+│   └── services/
+│       ├── llm.ts            直连 OpenAI 兼容客户端（动态重建、URL 规范化、独立视觉模型、testConnection）
+│       ├── resumeImport.ts   多格式简历提取（PDF/DOCX/MD/TXT/图片）+ LLM 整理
+│       ├── interview.ts      面试控制器（本地 InterviewTimerState + session + chat + 30s 草稿保存）
+│       ├── session.ts        录音会话（本地转写 + 精修）
+│       ├── chat.ts           AI 对话（自动回答 SKIP_TOKEN 门控 + 追问 + 截图回答）
+│       ├── settings.ts       设置持久化（0o600 权限，自动规范化 llm 字段）
+│       ├── meetings.ts       面试记录按场存储（meetings/<id>.json，兼容旧 meetings.json 迁移与旧 billing 字段）
+│       ├── asrModel.ts       实时语音模型下载管理
+│       ├── refine.ts         精修模型（Qwen3-ASR，Metal GPU）
+│       ├── localAsr.ts       本地 ASR worker 通信
+│       ├── capture.ts        屏幕截图
+│       ├── lanServer.ts      局域网手机端实时面板（HTTP + SSE，默认 9527 端口）
+│       └── lanPanel.ts       手机端面板 HTML 单源模板（与 prototype/lan-panel.html 同步）
+└── src/app/
+    ├── AppWindow.tsx         主窗口（侧边栏 + 首屏初始化引导 + 页面路由）
+    ├── ModelConfigForm.tsx   统一模型配置表单（「验证并保存」/「仅保存」、纯文本模型视觉提示）
+    ├── ModelConfigModal.tsx  全应用统一的独立模型配置弹窗（设置/新建面试/导入简历/面试中热切换复用）
+    ├── ResumeEditor.tsx      统一多格式简历编辑器（选择+拖拽导入、AI 解析遮罩、一键撤销、未配模型闭环）
+    ├── NewInterviewPage.tsx  新建面试（缓存验证状态条 + JD + 简历 + 设备检测）
+    ├── DeviceCheck.tsx       设备检测（麦克风 + 系统声音 + 屏幕录制 + 本地转写 + 模型与 API 实时探测）
+    ├── InterviewPage.tsx     面试中（转写 + 回答 + 错误卡片热切换模型 + 局域网分享）
+    ├── RecordPage.tsx        面试记录详情（本地只读查看与删除）
+    └── SettingsPage.tsx      设置页（模型状态卡触发独立弹窗 + 简历 + 回答 + 隐私）
 ```
 
 ## 关键设计决策
 
-- **先录音再计费**：模型加载可能 20 秒，这段时间不扣费
-- **结束面试三条路径统一**：主窗口按钮 / 菜单栏 / 服务端，都走 `view.finished`
-- **重启自动清理遗留面试**：`billing.closeStale()` 结束服务端仍 active 的面试
-- **屏幕共享隐藏**：`setContentProtection` + Mission Control，和窗口透明度独立
-- **钥匙串不用**：refresh token 靠文件权限（0o600）保护，base64 编码防随手查看
-- **suggestions / ownKey / logout 已删**：UI 不存在这些功能，代码已清理
-- **手机端局域网实时面板**：`LanServer` 优先绑定物理网卡内网 IP（默认 9527 端口，冲突时回退随机端口），通过随机 token 鉴权与 SSE 推送实时转写（含中间态）、AI 回答及计费状态，支持远程截图/答上句/追问/显隐窗口/结束面试；`lanPanel.ts` 与 `prototype/lan-panel.html` 保持单源同步
+- **纯本地直连（BYOK）**：无登录页、无计费心跳、无服务端依赖；`Llm` 每次请求动态读取 `settings.llm`，修改后无需重启立即生效。
+- **非明文验证指纹**：`LlmConfig.verifiedKey` 存储 `baseUrl | model | FNV-1a(apiKey)` 指纹（不含明文 Key），结合 `verifiedAt` / `verifiedLatencyMs` 缓存验证状态；只要主配置任一字段变更即失效为“未验证”。新建面试页仅读取缓存态，避免切页浪费 Token，在「设备检测」步骤才执行实时连通性探测。
+- **统一独立弹窗 `ModelConfigModal`**：设置页、新建面试、设备检测、简历导入与面试中报错全部复用同一个独立配置弹窗，保留当前表单进度、面试中热切换不中断录音。
+- **视觉模型主动提示**：`isLikelyTextOnlyModel()` 识别 `deepseek-chat`、`deepseek-reasoner`、`qwen-plus` 等常见纯文本模型，未配视觉模型时提前提醒 `⌘⇧S` 截图回答限制；`vision()` 支持单独配置 `visionModel` / `visionBaseUrl` / `visionApiKey`。
+- **两步式多格式简历导入**：拆分为 `resume:pick-file`（仅弹系统文件选择框）与 `resume:import-file`（选中或拖入文件后才展示解析遮罩并调用 AI），避免弹窗瞬间误显示“正在解析”；导入前自动校验模型配置，导入覆盖后提供「撤销恢复上一版」。
+- **IPC 字段白名单**：`electron/ipc/guard.ts` 的 `EDITABLE` 白名单控制渲染进程允许更新的 `Settings` 字段——**每次在 `Settings` 中新增可编辑字段时，必须同步加入 `EDITABLE`**，否则会被静默过滤。
+- **本地面试状态机**：`InterviewController` 内部维护 `InterviewTimerState`（`idle | active | ended`），统一驱动菜单栏、主窗口与局域网手机端面板；结束面试所有路径统一走 `view.finished`。
+- **屏幕共享隐藏**：`setContentProtection` + Mission Control，和窗口透明度独立。
+- **手机端局域网实时面板**：`LanServer` 优先绑定物理网卡内网 IP（默认 9527 端口，冲突回退随机端口），通过随机 token 鉴权与 SSE 推送实时转写、AI 回答与 `timer` 状态；**修改 `lanPanel.ts` 必须同步修改 `prototype/lan-panel.html`**（有单测强制校验）。
 
-## 环境变量
+## 本地开发与调试
 
-### api（`/opt/interview-agent/services/api/.env`）
+```bash
+# 安装依赖与本地语音引擎
+cd apps/desktop
+npm install
+npm run fetch:asr
 
-| 变量 | 说明 |
-|---|---|
-| `DATABASE_FILE` | SQLite 文件路径 |
-| `TOKEN_SECRET` | JWT 签名密钥（96 位随机） |
-| `INTERNAL_TOKEN` | relay 内部鉴权（64 位随机） |
-| `ADMIN_TOKEN` | 管理接口鉴权（64 位随机，存 `/root/.interview-agent-admin-token`） |
-| `HOST` / `PORT` | 监听地址（默认 127.0.0.1:8091） |
+# 开发模式（Vite + Electron；注意：终端启动无法采集系统声音）
+npm run dev
 
-### relay（`/opt/interview-agent/services/relay/.env`）
+# 独立数据目录启动已构建版本（不与正在运行的 /Applications/面试助手.app 抢单实例锁，且复用本机语音模型）
+npm run build
+MEETINGLY_MODEL_DIR="$HOME/Library/Application Support/面试助手/models" \
+  ./node_modules/.bin/electron . --user-data-dir=/tmp/ia-standalone-test
 
-| 变量 | 说明 |
-|---|---|
-| `API_URL` | api 地址（`http://127.0.0.1:8091`） |
-| `INTERNAL_TOKEN` | 和 api 一致 |
-| `UPSTREAM_BASE_URL` | 模型网关（`https://api.deepseek.com/v1`） |
-| `UPSTREAM_API_KEY` | DeepSeek API key |
-| `DEFAULT_MODEL` | 默认模型（`deepseek-flash`） |
-| `MAX_TOKENS_PER_INTERVIEW` | 每场面试 token 上限（200000） |
-| `RPM_PER_USER` | 每用户每分钟请求上限（60） |
+# 打包与 ad-hoc 深度签名（macOS arm64）
+npm run build
+CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir
+codesign --force --deep --sign - release/mac-arm64/面试助手.app
+codesign --verify --deep --strict release/mac-arm64/面试助手.app
+```
 
-### 客户端（`~/Library/Application Support/面试助手/.env`）
+## 测试与类型检查
 
-| 变量 | 说明 |
-|---|---|
-| `IA_API_URL` | api 地址（`https://interview-agent.example.com/api`） |
-| `IA_RELAY_URL` | relay 地址（`https://interview-agent.example.com/relay`） |
+```bash
+cd apps/desktop
+npm run typecheck      # tsc -p tsconfig.json && tsc -p tsconfig.electron.json
+npm test               # Vitest 单元测试（11 个测试文件，82 项测试）
+npm run build          # Vite 构建 renderer + main + preload + asr-worker
+```
 
 ## 注意事项
 
-- **生产 nginx 红线**：改 `coding-api-3671-underpinetree.conf` 前必须备份，`nginx -t` 通过后再 reload。这个文件服务 9router 等生产服务，弄坏会导致全线 502。
-- **AppleDouble 文件**：macOS `tar` 会带出 `._` 前缀文件，部署时用 `COPYFILE_DISABLE=1`，migrate 已过滤。
-- **单实例锁**：`pkill -f "面试助手"` 后要删 `~/Library/Application Support/面试助手/Singleton*`，否则新实例起不来。
-- **系统声音权限**：从终端启动的 Electron 拿不到系统声音，必须从访达双击 `.app`。
-- **Node 版本**：api 需要 Node 22+（`node:sqlite`），服务器用 nvm 的 `/root/.nvm/versions/node/v22.23.4/bin/node`。relay 用 Node 20+ 即可。
+- **系统声音权限**：从终端启动的 Electron 拿不到 macOS 系统声音（权限归属终端），必须打包后从访达双击 `.app` 启动。
+- **单实例锁**：同一 `userData` 目录只允许运行一个实例；强制杀进程后若起不来，需清理 `~/Library/Application Support/面试助手/Singleton*`，或调试时传入 `--user-data-dir=/tmp/...`。
+- **日志脱敏**：主进程 `instrument()` 仅记录非敏感设置项，切勿将 `settings.llm.apiKey` 或完整 `Settings` 对象写入 `meetingly.log`。
+- **历史兼容**：`Meeting.billing` 在 `shared/types.ts` 中保留为可选字段，仅用于兼容读取历史落盘的 `meetings/<id>.json`。
+- **归档云端服务**：`services/api`、`services/relay` 与 `<server-ip>` 服务器运维流程已归档至 `archive/account-billing` 分支；若操作服务器 nginx，仍需严守备份 + `nginx -t` 红线。

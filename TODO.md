@@ -1,93 +1,56 @@
-# TODO
+# TODO & Roadmap
 
-截至 2026-11-28。`[x]` 是本地验证过的，`[ ]` 是没做的，带 ⚠️ 的是代码写了但没在真实环境跑过。
+更新于 2026-12-15。`[x]` 为已完成并验证，`[ ]` 为计划推进项。
 
-现状一句话：客户端 + mock + 真实 DeepSeek 全链路已打通（`scripts/start-dev.sh` 一键启动）；mac 包已出（未签名）；管理后台和签名公证都没有。
+> **现状一句话**：客户端已完成**纯单机本地直连（BYOK）**改造，移除账号登录与服务端计费，落地统一模型配置弹窗、首屏引导、多格式 AI 简历导入与局域网手机端同步面板，已打包并完成本地 ad-hoc 签名。原账号与计费版本归档在 `archive/account-billing` 分支。
 
-## 1. relay 接入真实 api ✅
+---
 
-- [x] 每个请求先调 `GET /internal/entitlement`，只有 `active: true` 才转发给模型
-- [x] 用用户的 access token 鉴权；客户端 headers `X-Interview-Task` + `X-Device-Id` + `Authorization: Bearer`
-- [x] 删掉 `plans.mjs`、`quotas.mjs`、Deepgram、`APP_TOKEN`
-- [x] 错误码对齐 `packages/contract` 的 `ErrorCode`
-- [x] 21 个 relay 测试全过
+## 已完成 ✅
 
-## 2. 真实模型链路 ✅
+### 1. 纯单机本地直连（BYOK）与模型配置体系
+- [x] 归档老代码（含账号计费服务）至 `archive/account-billing` 分支并推送远端
+- [x] 彻底移除客户端登录页、账号服务、计费心跳、余额展示与中转依赖
+- [x] `Llm` 重写为动态读取本机 `settings.llm` 直连任意 OpenAI 兼容接口（支持 URL 规范化、本地 Ollama 免 Key、独立视觉模型）
+- [x] 增加非明文验证指纹（`verifiedKey` / `verifiedAt` / `verifiedLatencyMs`），缓存验证状态避免切页浪费 Token
+- [x] 纯文本模型（如 `deepseek-chat`、`qwen-plus` 等）主动温和提示截图回答限制
+- [x] 统一全应用模型配置弹窗 `ModelConfigModal`（设置页、新建面试、设备检测、简历导入、面试中报错热切换统一复用）
+- [x] 首次打开首屏初始化引导卡（「验证并保存」/「仅保存」/「稍后再配，先逛逛」）
 
-- [x] 本地 relay 指向 DeepSeek（`deepseek-flash`），mock 提供 entitlement
-- [x] 客户端通过 `.env` 文件读 `IA_RELAY_URL`，从访达启动也能连本地 relay
-- [x] `scripts/start-dev.sh` 一键启动 mock + relay + 客户端
-- [x] 真实回答已验证（不再是 mock 的 66 字通用回复）
-- [x] 钥匙串弹窗已去掉（dev 模式 base64，不碰 safeStorage）
+### 2. 多格式 AI 简历导入
+- [x] 支持 PDF（`unpdf`）、Word `.docx`（`mammoth`）、Markdown、TXT 与图片简历（视觉模型识别）
+- [x] 统一 `ResumeEditor` 组件：支持点击选择与直接拖拽文件导入
+- [x] 拆分为两步 IPC（`resume:pick-file` + `resume:import-file`），选中文件后才显示 AI 解析遮罩
+- [x] 导入覆盖后提供一键「撤销恢复上一版」，未配模型时自动弹窗配置并闭环续传
 
-## 3. 客户端：真实环境验证
+### 3. 核心面试体验与局域网面板
+- [x] 本地离线语音转写（Nemotron 实时 + Qwen3-ASR Metal GPU 精修）
+- [x] 面试控制器切换为纯本地 `InterviewTimerState` 计时与 30 秒草稿自动保存
+- [x] 局域网手机端实时面板（HTTP + SSE，随机 token 鉴权，支持远程截图/答上一句/追问/显隐窗口/结束面试）
+- [x] 屏幕共享隐藏（`setContentProtection` + Mission Control）与窗口透明度独立调节
+- [x] 菜单栏图标与全局快捷键（`⌘⇧S` 截图回答、`⌘L` 录音开关）
+- [x] 82 项单元测试、TypeScript 类型检查与 macOS arm64 打包签名验证通过
 
-- [ ] 在腾讯会议 / Zoom / 飞书上验证系统声音采集 + 麦克风 / 屏幕录制权限弹窗
-  - ⚠️ 从终端启动拿不到系统声音（macOS 权限算在终端头上），**必须从访达双击 .app 启动**
-- [ ] 真实会议软件里验证「屏幕共享隐藏」：共享整屏 / 共享窗口都看不到主窗口
-- [x] 「本地中文转写」检测格改成真检查：IPC `asr:status` 报告实时模型 / 精修模型是否就绪、下载进度
-- [ ] 真实麦克风下的识别和回答质量（Metal 第二遍 0.5s/句，但没在真实面试里看效果）
+---
 
-## 4. 客户端：已完成的功能
+## 下一阶段优化计划（按优先级）
 
-- [x] 屏幕共享隐藏（`setContentProtection` + Mission Control），设置页有开关，默认开启
-- [x] 窗口透明度（`setOpacity`），设置页滑块 30%–100%，和屏幕共享隐藏相互独立
-- [x] 菜单栏图标（WorkBuddy 风格）：气泡声波单色模板图 22/@2x 44，点击只弹菜单不碰主窗口
-- [x] 菜单：最近面试 / 新建面试 / 打开-隐藏面试助手 / 查看日志 / 退出；面试中加「截图回答」「结束面试」和岗位名
-- [x] 菜单栏图标不显示计时（已去掉）
-- [x] 全局快捷键 ⌘⇧S 截图、⌘L 录音；Meetingly 其他键清空
-- [x] 准备阶段不扣费：先录音再计费，面试页有分阶段提示
-- [x] 结束面试三条路径统一走 `view.finished`，页面都能正确离开 live
-- [x] 重启后自动结束服务端遗留的面试（`billing.closeStale`），新建面试不再被 409 卡住
-- [x] 中文第二遍识别改用 Metal（每句 0.5s vs CPU 2.2s）
-- [x] 登录页 / 转写气泡 / 全局样式修复
-- [x] 应用图标重做：蓝紫渐变气泡，1024 填满
-- [x] 产品名「面试助手」、`appId app.interview-agent.desktop`、`LSUIElement: false`
-- [x] 钥匙串弹窗去掉（dev 模式不碰 safeStorage）
+### P0｜面试实战核心体验
+- [ ] **桌面端补齐「答上一句」与「手动追问输入框」**：复用已有的 `chat:answer-last` / `chat:send`，解决自动判断漏答或想追问代码/精简回答的痛点
+- [ ] **面试中收起侧边栏 / 精简模式（仅看答案）**：释放 `256px` 侧边栏空间，方便与会议软件/IDE 并排
+- [ ] **转写栏智能贴底滚动**：向上翻看历史提问时暂停自动滚底，底部浮现「回到底部」按钮
+- [ ] **面试中「暂停 / 恢复自动回答」开关**：开场寒暄或中场休息时避免误触发消耗额度
+- [ ] **设备检测防社死优化**：测试音改为手动触发，并支持已验证设备「跳过检测直接开始」
 
-## 5. 客户端：小项
+### P1｜复盘价值与多场景扩展
+- [ ] **一键 AI 面试复盘总结与 Markdown 导出**：启用 `MeetingSummary`（核心问题、薄弱点、二面追问预测）
+- [ ] **英文 / 双语面试支持**：新建面试支持选择面试语言（中文 / 英文 / 中英混合），放开底层多语言能力
+- [ ] **多套模型配置（主/备切换）**：支持保存多组 API 配置，面试中一键切换主力/备用模型
+- [ ] **历史记录关键词搜索 & 复用历史岗位 JD**
+- [ ] **回答卡片代码块一键复制 & 快捷字号调节**
 
-- [x] 全局快捷键被占用时提示用户（设置页显示被占用的快捷键）
-- [x] macOS 菜单栏「面试助手 → 设置…」接到账户页
-- [x] 菜单「截图回答」的 accelerator 和全局 ⌘⇧S 重复注册（已去掉菜单的 accelerator）
-- [x] 退出登录时保留本地会议记录（用户选择不清除）
-- [x] 崩溃后重启：自动结束遗留面试并 toast 提示「检测到上次未结束的面试，已自动结束」
-
-## 6. 管理后台 `apps/admin`
-
-现在充值只能 `curl /mock/topup` 或直接改库。
-
-- [ ] 管理员正式登录
-- [ ] 建号、停用、重置密码、改余额（幂等键）
-- [ ] 余额流水查询
-- [ ] 两步验证
-
-## 7. 服务端其他
-
-- [x] 数据库改用 SQLite（`node:sqlite`，零依赖，WAL 模式）
-- [x] api 部署到 `<server-ip>:8091`（systemd `interview-api.service`）
-- [x] relay 部署到 `<server-ip>:8090`（systemd `interview-relay.service`）
-- [x] 专用域名：`https://interview-agent.example.com/api/` 和 `/relay/`，Let's Encrypt 证书，配置在 `infra/nginx/interview-agent.conf`
-- [x] 端到端验证：建号→充值→登录→开始面试→DeepSeek 真实回答（走公网域名）
-- [x] `/internal/usage`：relay 每 5 分钟上报当日 token 用量，api 存 `usage_daily`（按天 + 用户，取最大值不回退）
-- [x] 限额：每用户每分钟 `RPM_PER_USER=60` 次，每场面试 `MAX_TOKENS_PER_INTERVIEW=200000` token
-- [x] 生产密钥轮换为随机值（`TOKEN_SECRET` / `INTERNAL_TOKEN` / `ADMIN_TOKEN`），管理 token 存在服务器 `/root/.interview-agent-admin-token`
-- [x] nginx 屏蔽 `/api/admin/` 和 `/api/internal/`（公网 404，relay 走 127.0.0.1 不受影响）
-- [x] SQLite 每日备份：`infra/backup/interview-backup.mjs` + `interview-backup.timer`（03:20，`VACUUM INTO`，保留 7 份）
-- [ ] 并发压测
-
-## 8. 发布前
-
-- [ ] macOS 签名、公证、DMG（现在只是本地 `electron-builder --mac dir`，ad-hoc 签名）
-- [ ] 更新源 `publish.url`
-- [ ] `UPSTREAM.md` 里的上游值清单过一遍
-
-## 9. 明确不做
-
-- 手机端、网页版、暂停 / 继续、免费额度、云端转写、会议报告、账号同步
-
-## 建议顺序
-
-**小项（5）→ 发布（8）→ 服务端（7）→ 真实环境验证（3）→ 管理后台（6）**
-
-模型链路已通，小项和发布准备可以马上做；真实环境验证和管理后台优先级最低，等有真实用户再验。
+### P2｜桌面质感与发布准备
+- [ ] **深色模式（Dark Mode）**：适配深色 IDE/终端场景下的半透明叠加体验
+- [ ] **弹窗支持 `Esc` 关闭 & 设置页展示全局快捷键列表**
+- [ ] **真实会议软件全链路验证**：在腾讯会议 / Zoom / 飞书验证系统声音采集与屏幕共享隐藏
+- [ ] **正式 Apple Developer ID 签名、公证与 DMG 分发**
