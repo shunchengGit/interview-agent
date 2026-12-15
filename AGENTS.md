@@ -128,4 +128,4 @@ npm run build          # Vite 构建 renderer + main + preload + asr-worker
 - **单实例锁**：同一 `userData` 目录只允许运行一个实例；强制杀进程后若起不来，需清理 `~/Library/Application Support/面试助手/Singleton*`，或调试时传入 `--user-data-dir=/tmp/...`。
 - **日志脱敏**：主进程 `instrument()` 仅记录非敏感设置项，切勿将 `settings.llm.apiKey` 或完整 `Settings` 对象写入 `meetingly.log`。
 - **历史兼容**：`Meeting.billing` 在 `shared/types.ts` 中保留为可选字段，仅用于兼容读取历史落盘的 `meetings/<id>.json`。
-- **归档云端服务**：`services/api`、`services/relay` 与 `<server-ip>` 服务器运维流程已归档至 `archive/account-billing` 分支；若操作服务器 nginx，仍需严守备份 + `nginx -t` 红线。
+- **归档云端服务**：`services/api`、`services/relay` 与原云端服务器运维流程已归档至 `archive/account-billing` 分支；若操作服务器 nginx，仍需严守备份 + `nginx -t` 红线。

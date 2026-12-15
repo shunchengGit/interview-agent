@@ -9,10 +9,30 @@ release/
 # Logs
 *.log
 
-# Environment files (keep .env.example)
+# Environment & secret files (keep *.env.example)
 .env
 .env.*
+*.env
 !.env.example
+!*.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+*credentials*.json
+
+# Local runtime data & databases
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+settings.json
+meetings.json
+usage.json
+meetings/
+models/
 
 # OS files
 .DS_Store
@@ -25,10 +45,6 @@ release/
 
 # Vendor binaries (downloaded, not committed)
 apps/desktop/vendor/transcribe/
-
-# SQLite WAL files
-*.sqlite-wal
-*.sqlite-shm
 
 # Backup files
 *.bak
