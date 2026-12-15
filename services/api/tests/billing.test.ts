@@ -29,7 +29,7 @@ describe("planCharge", () => {
     expect(planCharge(1, 185, 1000)).toEqual({ charge: 3, shortfall: false })
   })
   it("charges what the balance covers and reports the shortfall", () => {
-    expect(planCharge(1, 185, 15)).toEqual({ charge: 1, shortfall: true })
-    expect(planCharge(1, 185, 5)).toEqual({ charge: 0, shortfall: true })
+    expect(planCharge(1, 185, 45)).toEqual({ charge: 1, shortfall: true })
+    expect(planCharge(1, 185, 15)).toEqual({ charge: 0, shortfall: true })
   })
 })

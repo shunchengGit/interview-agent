@@ -9,7 +9,7 @@
  * - When the balance cannot cover the next due minute, the interview ends at the end of the last paid minute.
  */
 
-export const PRICE_FEN_PER_MIN = 10          // ¥0.10 per minute
+export const PRICE_FEN_PER_MIN = 30          // default ¥0.30 per minute (overridable via PRICE_FEN_PER_MIN env)
 export const HEARTBEAT_TIMEOUT_S = 90        // no heartbeat for this long → ended
 
 export type Status = "active" | "ended"

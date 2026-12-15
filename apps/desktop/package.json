@@ -116,12 +116,6 @@
           "y": 190,
           "type": "link",
           "path": "/Applications"
-        },
-        {
-          "x": 270,
-          "y": 320,
-          "type": "file",
-          "path": "build/安装说明.txt"
         }
       ],
       "window": {
@@ -129,12 +123,6 @@
         "height": 400
       }
     },
-    "publish": [
-      {
-        "provider": "generic",
-        "url": "https://meetinglyai.com/download"
-      }
-    ],
     "asarUnpack": [
       "node_modules/koffi/**"
     ]

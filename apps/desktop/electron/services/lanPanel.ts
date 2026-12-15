@@ -697,14 +697,18 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
   .btn.active-toggle { border-color: rgba(82, 130, 255, 0.45); color: var(--teal); background: var(--blue-soft); }
   .btn:disabled { opacity: 0.42; cursor: not-allowed; transform: none; }
 
-  .win-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--green);
-    flex-shrink: 0;
+  .btn-win {
+    flex: 1.25;
+    border-color: rgba(255, 255, 255, 0.16);
   }
-  .win-dot.hidden { background: var(--text-3); }
+  .btn-win.win-hidden {
+    background: rgba(255, 159, 10, 0.18);
+    border-color: rgba(255, 159, 10, 0.55);
+    color: var(--orange);
+  }
+  .btn-win.win-hidden:hover:not(:disabled) {
+    background: rgba(255, 159, 10, 0.26);
+  }
 
   /* ---- Banners, Toasts, Modals ---- */
   .conn {
@@ -893,6 +897,7 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
 <div class="status-wrap">
   <div class="status-bar">
     <div class="chip green" id="chipRecording"><span class="dot"></span><span id="chipRecText">录音中</span></div>
+    <div class="chip orange clickable" id="chipWinHidden" style="display:none" onclick="sendCommand('toggle-window')" title="点击显示桌面端窗口"><span class="dot"></span><span>桌面窗口已隐藏 · 点此显示</span></div>
     <div class="chip blue" id="chipAnswering" style="display:none"><span class="dot"></span><span id="chipAnsText">AI 正在生成回答</span></div>
     <div class="chip orange clickable" id="chipHttpHint" style="display:none" onclick="dismissHttpHint()"><span class="dot"></span><span>HTTP 局域网模式，请保持手机常亮 ×</span></div>
     <div class="chip" id="chipDemo" style="display:none"><span class="dot" style="background:var(--purple)"></span><span>原型预览模式</span></div>
@@ -962,9 +967,9 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
     </form>
   </div>
   <div class="controls">
-    <button class="btn" type="button" onclick="sendCommand('toggle-window')" id="btnWindow" title="切换桌面端窗口显隐">
-      <span class="win-dot" id="winDot"></span>
-      <span>窗口</span>
+    <button class="btn btn-win" type="button" onclick="sendCommand('toggle-window')" id="btnWindow" title="隐藏或显示桌面端窗口">
+      <svg id="winIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+      <span id="winLabel">隐藏窗口</span>
     </button>
     <button class="btn" type="button" onclick="sendCommand('answer-last')" id="btnAnswerLast" title="立即回答面试官上一句话">
       <span>答上句</span>
@@ -1391,14 +1396,22 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
   }
 
   function updateWindowState(visible) {
-    const dot = document.getElementById('winDot');
     const btn = document.getElementById('btnWindow');
+    const label = document.getElementById('winLabel');
+    const icon = document.getElementById('winIcon');
+    const chip = document.getElementById('chipWinHidden');
     if (visible === false) {
-      dot.classList.add('hidden');
+      btn.classList.add('win-hidden');
+      label.textContent = '显示窗口';
+      icon.innerHTML = '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>';
       btn.title = '桌面窗口当前已隐藏，点击显示';
+      chip.style.display = 'inline-flex';
     } else {
-      dot.classList.remove('hidden');
+      btn.classList.remove('win-hidden');
+      label.textContent = '隐藏窗口';
+      icon.innerHTML = '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/>';
       btn.title = '桌面窗口当前已显示，点击隐藏';
+      chip.style.display = 'none';
     }
   }
 
@@ -1817,8 +1830,8 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
         const q = (extra && extra.text) || '追问';
         finalizeAnswer('demo-ask-' + Date.now(), '**针对追问的精简回答示例。**\n- 用一句话先给结论\n- 再补充 1 个核心指标', 'text', q, Date.now());
       } else if (cmd === 'toggle-window') {
-        const dot = document.getElementById('winDot');
-        const nextHidden = !dot.classList.contains('hidden');
+        const btn = document.getElementById('btnWindow');
+        const nextHidden = !btn.classList.contains('win-hidden');
         updateWindowState(!nextHidden);
         showToast(nextHidden ? '已隐藏桌面端窗口（预览模式）' : '已显示桌面端窗口（预览模式）');
       } else if (cmd === 'end') {

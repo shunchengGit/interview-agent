@@ -1,7 +1,16 @@
+import { PRICE_FEN_PER_MIN } from "./billing.js"
+
 function required(name: string): string {
   const v = process.env[name]?.trim()
   if (!v || v === "CHANGE_ME") throw new Error(`Missing required environment variable ${name}`)
   return v
+}
+
+function parsePriceFen(raw: string | undefined): number {
+  if (!raw?.trim()) return PRICE_FEN_PER_MIN
+  const n = Number(raw.trim())
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`PRICE_FEN_PER_MIN must be a positive integer, got ${raw}`)
+  return n
 }
 
 export interface Config {
@@ -11,6 +20,7 @@ export interface Config {
   adminToken: string
   host: string
   port: number
+  priceFenPerMin: number
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -25,7 +35,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       internalToken: required("INTERNAL_TOKEN"),
       adminToken: required("ADMIN_TOKEN"),
       host: env.HOST?.trim() || "127.0.0.1",
-      port: Number(env.PORT ?? 8091)
+      port: Number(env.PORT ?? 8091),
+      priceFenPerMin: parsePriceFen(env.PRICE_FEN_PER_MIN)
     }
   } finally {
     process.env = prev

@@ -56,7 +56,6 @@ export interface InvokeMap {
   "lan:url": () => string | null
   /** Get all ranked LAN URLs for multi-NIC hosts. */
   "lan:urls": () => { name: string; address: string; url: string }[]
-  "app:compact": (on: boolean) => void
 
   "settings:get": () => SettingsView
   "settings:update": (patch: Partial<Settings>) => SettingsView
@@ -128,7 +127,6 @@ export const INVOKE_CHANNELS: InvokeChannel[] = [
   "lan:stop",
   "lan:url",
   "lan:urls",
-  "app:compact",
   "settings:get",
   "settings:update",
   "app:quit",

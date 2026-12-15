@@ -18,10 +18,8 @@ import { Button, clock, Modal, money } from "./ui"
 
 interface Card { id: string; kind: "voice" | "shot" | "error"; question: string; text: string; streaming: boolean }
 
-export function InterviewPage({ view, compact, onCompact, onEnded }: {
+export function InterviewPage({ view, onEnded }: {
   view: InterviewView
-  compact: boolean
-  onCompact: (on: boolean) => void
   onEnded: (meetingId: string | null) => void
 }) {
   const [settings] = useSettings()
@@ -106,24 +104,21 @@ export function InterviewPage({ view, compact, onCompact, onEnded }: {
         <span className={cn("inline-block h-2 w-2 rounded-full", recording ? "ia-blink bg-[#d64545]" : connecting ? "ia-blink bg-[#e0a020]" : "bg-[#aaa]")} />
         <b className="min-w-0 truncate">{view.setup?.role ?? "面试"}</b>
         <span className="tabular-nums text-[#6f7887]">{clock(elapsed)}</span>
-        {!compact && <span className="text-[#6f7887]">已扣 {money(view.billing.costFen)} · 余额 {money(view.billing.balanceFen)}</span>}
+        <span className="text-[#6f7887]">已扣 {money(view.billing.costFen)} · 余额 {money(view.billing.balanceFen)}</span>
         <span className="flex-1" />
-        {!compact && <ShareButton />}
-        <Button size="sm" onClick={() => onCompact(!compact)}>{compact ? "完整" : "小窗"}</Button>
+        <ShareButton />
         <Button size="sm" variant="danger" onClick={() => setConfirmEnd(true)}>结束面试</Button>
       </div>
 
-      <div className={cn("grid min-h-0 flex-1", compact ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_400px]")}>
-        {!compact && (
-          <div className="scroll selectable flex flex-col gap-2.5 border-r border-[#e3e7ee] px-5 py-4">
-            {connecting && <Preparing stage={status} />}
-            {lines.length === 0 && !interim.them && !interim.you && !connecting && <div className="m-auto text-center text-[#6f7887]">等待面试官说话…</div>}
-            {lines.map((l, i) => <Bubble key={i} who={l.channel === "you" ? "me" : "hr"} text={l.text} />)}
-            {interim.them && <Bubble who="hr" text={interim.them} live />}
-            {interim.you && <Bubble who="me" text={interim.you} live />}
-            <div ref={transcriptEnd} />
-          </div>
-        )}
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_400px]">
+        <div className="scroll selectable flex flex-col gap-2.5 border-r border-[#e3e7ee] px-5 py-4">
+          {connecting && <Preparing stage={status} />}
+          {lines.length === 0 && !interim.them && !interim.you && !connecting && <div className="m-auto text-center text-[#6f7887]">等待面试官说话…</div>}
+          {lines.map((l, i) => <Bubble key={i} who={l.channel === "you" ? "me" : "hr"} text={l.text} />)}
+          {interim.them && <Bubble who="hr" text={interim.them} live />}
+          {interim.you && <Bubble who="me" text={interim.you} live />}
+          <div ref={transcriptEnd} />
+        </div>
 
         <div className="flex min-h-0 flex-col bg-[#fbfbfd]">
           <div className="scroll selectable min-h-0 flex-1 px-4 pt-3">
@@ -254,11 +249,23 @@ function ShareButton() {
 
   return (
     <>
-      <Button size="sm" onClick={() => void toggle()}>📱 分享</Button>
+      <button
+        type="button"
+        onClick={() => void toggle()}
+        title="用手机扫码打开实时面板，隐藏桌面窗口也能看答案"
+        className="no-drag inline-flex items-center gap-1.5 rounded-lg border border-[#b8cffc] bg-[#eaf1ff] px-3 py-1.5 text-[13px] font-semibold text-[#2457d6] shadow-xs transition-colors hover:bg-[#dce8ff]"
+      >
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 flex-none" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="6" y="2" width="12" height="20" rx="2.5" />
+          <path d="M11 18h2" />
+        </svg>
+        <span>在手机中打开</span>
+      </button>
       {open && qrDataUrl && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={() => setOpen(false)}>
           <div className="w-full max-w-[340px] rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="mb-3 text-center text-[15px] font-semibold">扫码查看实时面板</h3>
+            <h3 className="text-center text-[15px] font-semibold text-[#1f2733]">在手机中打开实时面板</h3>
+            <p className="mt-1 mb-3 text-center text-xs text-[#6f7887]">手机扫码即可实时看回答、远程控制桌面窗口</p>
             <img src={qrDataUrl} alt="QR Code" className="mx-auto h-[200px] w-[200px]" />
             {candidates.length > 1 && (
               <div className="mt-3 flex flex-wrap justify-center gap-1.5">

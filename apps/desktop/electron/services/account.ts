@@ -36,7 +36,7 @@ export class AccountService extends EventEmitter {
   private session: Session | null = null
   private accessExpiresAt = 0
   private refreshing: Promise<void> | null = null
-  private state: AccountState = { status: "signed-out", username: null, balanceFen: null, minutesLeft: null, priceFenPerMinute: 10, error: null }
+  private state: AccountState = { status: "signed-out", username: null, balanceFen: null, minutesLeft: null, priceFenPerMinute: 30, error: null }
 
   constructor(private readonly deps: Deps) { super() }
 
