@@ -5,19 +5,16 @@ import { registerIpc } from "./ipc"
 import { Logger, type LogLevel } from "./services/logger"
 import { captureScreen } from "./services/capture"
 import { ChatService } from "./services/chat"
-import { Llm } from "./services/llm"
+import { Llm, validateLlmConfig } from "./services/llm"
 import { MeetingStore } from "./services/meetings"
 import { RecordingSession } from "./services/session"
 import { AsrModel } from "./services/asrModel"
 import { RefineModels } from "./services/refine"
 import { SettingsStore } from "./services/settings"
 import { setLocale } from "../shared/i18n"
-import { keychainBox } from "./services/secretBox"
 import { ShortcutManager } from "./shortcuts"
 import { MenuBar } from "./menuBar"
 import { AppWindow } from "./windows/AppWindow"
-import { AccountService, DEFAULT_API_URL } from "./services/account"
-import { BillingService } from "./services/billing"
 import { InterviewController } from "./services/interview"
 import { LanServer } from "./services/lanServer"
 import { registerAppIpc } from "./ipc/app"
@@ -53,12 +50,7 @@ function bootstrap(): void {
     locale: app.getLocale()
   })
   setLocale(settings.uiLocale())
-  const box = keychainBox()
-  const apiUrl = (process.env.IA_API_URL || DEFAULT_API_URL).replace(/\/+$/, "")
-  const relayUrl = (process.env.IA_RELAY_URL || apiUrl.replace(/\/api$/, "/relay")).replace(/\/+$/, "")
-  const account = new AccountService({ apiUrl, file: path.join(userData, "session.bin"), box, deviceLabel: `${process.platform} ${app.getVersion()}` })
-  const billing = new BillingService(account)
-  const llm = new Llm(settings, relayUrl, () => account.accessToken())
+  const llm = new Llm(settings)
   const meetings = new MeetingStore(path.join(userData, "meetings.json"))
   const modelDir = process.env.MEETINGLY_MODEL_DIR || path.join(userData, "models")
   const asrModel = new AsrModel(modelDir)
@@ -79,9 +71,9 @@ function bootstrap(): void {
     capture: captureScreen,
     // interview-agent: the app window is content-protected, no need to hide for capture.
     hideForCapture: () => () => {},
-    canAutoAnswer: () => account.get().status === "signed-in"
+    canAutoAnswer: () => validateLlmConfig(settings.get().llm).ok
   })
-  const interview = new InterviewController({ billing, session, chat, settings, meetings, log: (level, msg, data) => logger[level]("interview", msg, data) })
+  const interview = new InterviewController({ session, chat, settings, meetings, log: (level, msg, data) => logger[level]("interview", msg, data) })
   const lanServer = new LanServer()
 
   // Wire LAN server to interview events
@@ -103,18 +95,17 @@ function bootstrap(): void {
     openLogs: () => shell.showItemInFolder(logger.file)
   })
 
-  /** The menu bar shows the running interview's role; keep it in step with billing and session state. */
+  /** The menu bar shows the running interview's role; keep it in step with interview and session state. */
   const syncMenuBar = () => {
-    const b = billing.get()
-    const active = b.status === "active" || interview.view().starting
+    const view = interview.view()
+    const active = view.timer.status === "active" || view.starting
     if (!active) { menuBar.setInterview(null); return }
     menuBar.setInterview({
-      role: interview.view().setup?.role ?? "面试",
-      elapsed: billing.liveElapsedSeconds(),
+      role: view.setup?.role ?? "面试",
+      elapsed: interview.liveElapsedSeconds(),
       recording: session.state().status === "recording"
     })
   }
-  billing.on("state", syncMenuBar)
   interview.on("state", syncMenuBar)
   session.on("state", syncMenuBar)
   const syncMenuMeetings = () => menuBar.setMeetings(meetings.list())
@@ -139,23 +130,11 @@ function bootstrap(): void {
     installSystemAudioHandler()
     installAppMenu(appWindow)
     registerIpc({ settings, session, chat, meetings, logger, appWindow, asrModel, refineModels, lanServer, interview })
-    registerAppIpc({ appWindow, account, billing, interview, meetings, apiUrl })
+    registerAppIpc({ appWindow, interview, meetings, llm, settings })
     instrument({ logger, settings, session, chat, appWindow })
     applySettings()
     settings.onChange(applySettings)
     settings.onChange(() => session.syncEngine())
-    void account.restore().then(async (s) => {
-      logger.info("account", `restore ${s.status}`)
-      // An interview the server still counts as open (quit mid-interview, a crash) is ended now, so the next
-      // one can start. Nothing is charged beyond the minute it stopped hearing from us.
-      if (s.status === "signed-in") {
-        const me = await account.refreshMe().catch(() => null)
-        if (me?.openInterview?.status === "active") {
-          await billing.closeStale().catch(() => {})
-          appWindow.send("app:toast", "检测到上次未结束的面试，已自动结束")
-        }
-      }
-    })
     appWindow.show()
     if (process.env.IA_SNAPSHOT && !app.isPackaged) void runSnapshots(appWindow, process.env.IA_SNAPSHOT, process.env.IA_SNAPSHOT_SCRIPT ?? "")
     shortcuts.register()
@@ -328,7 +307,7 @@ function installAppMenu(appWindow: AppWindow): void {
       submenu: [
         { label: "关于面试助手", role: "about" },
         { type: "separator" },
-        { label: "设置…", accelerator: "Command+,", click: () => { appWindow.show(); appWindow.send("app:navigate", { page: "account" }) } },
+        { label: "设置…", accelerator: "Command+,", click: () => { appWindow.show(); appWindow.send("app:navigate", { page: "settings" }) } },
         { type: "separator" },
         { label: "隐藏面试助手", role: "hide" },
         { label: "隐藏其他", role: "hideOthers" },

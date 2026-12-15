@@ -175,8 +175,79 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   moveDown: "Move toolbar down"
 }
 
+export interface LlmConfig {
+  /** OpenAI-compatible API base URL, e.g. https://api.deepseek.com/v1 */
+  baseUrl: string
+  /** API Key; optional for local endpoints like Ollama. */
+  apiKey: string
+  /** Primary chat model name, e.g. deepseek-chat / gpt-4o-mini. */
+  model: string
+  /** Optional vision model for screenshot answers; falls back to `model` when empty. */
+  visionModel: string
+  /** Optional separate base URL for vision requests; falls back to `baseUrl` when empty. */
+  visionBaseUrl: string
+  /** Optional separate API key for vision requests; falls back to `apiKey` when empty. */
+  visionApiKey: string
+  /** Non-secret fingerprint of the last config that passed connection test. */
+  verifiedKey?: string
+  /** Timestamp (ms) of the last successful connection test. */
+  verifiedAt?: number | null
+  /** Latency (ms) measured during the last successful connection test. */
+  verifiedLatencyMs?: number | null
+}
+
+export const DEFAULT_LLM_CONFIG: LlmConfig = {
+  baseUrl: "https://api.deepseek.com/v1",
+  apiKey: "",
+  model: "deepseek-chat",
+  visionModel: "",
+  visionBaseUrl: "",
+  visionApiKey: "",
+  verifiedKey: "",
+  verifiedAt: null,
+  verifiedLatencyMs: null
+}
+
+/** Whether the primary LLM endpoint has enough config to send requests (localhost needs no API key). */
+export function isLlmConfigured(cfg?: Partial<LlmConfig> | null): boolean {
+  const baseUrl = cfg?.baseUrl?.trim() ?? ""
+  const model = cfg?.model?.trim() ?? ""
+  if (!baseUrl || !model) return false
+  if (!/^https?:\/\/.+/i.test(baseUrl)) return false
+  const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|::1|0\.0\.0\.0)(:|\/|$)/i.test(baseUrl)
+  return isLocal || Boolean(cfg?.apiKey?.trim())
+}
+
+/** Deterministic non-secret fingerprint for detecting whether primary LLM fields changed since last test. */
+export function llmConfigSignature(cfg?: Partial<LlmConfig> | null): string {
+  const baseUrl = (cfg?.baseUrl ?? "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/i, "")
+  const model = (cfg?.model ?? "").trim()
+  const key = (cfg?.apiKey ?? "").trim()
+  // Lightweight FNV-1a 32-bit hash of the key so we never store plaintext secrets in verifiedKey.
+  let h = 2166136261
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return `${baseUrl}|${model}|${key.length}:${(h >>> 0).toString(36)}`
+}
+
+/** True when the current primary LLM config is complete and matches the last verified signature. */
+export function isLlmVerified(cfg?: Partial<LlmConfig> | null): boolean {
+  if (!isLlmConfigured(cfg)) return false
+  return Boolean(cfg?.verifiedKey && cfg.verifiedKey === llmConfigSignature(cfg))
+}
+
+/** Heuristic: detect common text-only models so we can proactively warn about screenshot (vision) support. */
+export function isLikelyTextOnlyModel(model?: string | null): boolean {
+  const m = (model ?? "").trim().toLowerCase()
+  if (!m) return false
+  if (/(vl|vision|omni|4o|claude|gemini|pixtral|llava|internvl|minicpm-v|qvq)/i.test(m)) return false
+  return /^(deepseek-(chat|reasoner|v[23]|r1)|qwen(2(\.5)?|3)?-(turbo|plus|max|coder|long|\d+b)|glm-4-(air|flash|plus)|yi-|moonshot-|doubao-pro)/i.test(m)
+}
+
 export interface Settings {
-  /** Random id created on first run; identifies this install to the relay for quotas. */
+  /** Random id created on first run. */
   deviceId: string
   outputLanguage: LanguageCode
   audioLanguage: LanguageCode
@@ -197,15 +268,20 @@ export interface Settings {
   resume: string
   /** The last job description the user pasted, pre-filled on the new-interview form. */
   lastJd: string
-  /** Linked account for sync; null when the app runs standalone. (Removed: cloud sync was Meetingly's.) */
+  /** Direct OpenAI-compatible LLM provider configuration. */
+  llm: LlmConfig
+  /** Legacy field kept null for backward compatibility with existing settings.json files. */
   cloud: null
 }
 
-/** One-click endpoints in the own-key form. Ollama runs models on this computer and needs no key. */
+/** One-click endpoints in the API settings form. Ollama runs locally and needs no key. */
 export const OWN_KEY_PRESETS = [
-  { label: "OpenAI", baseUrl: "https://api.openai.com/v1" },
-  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
-  { label: "Ollama", baseUrl: "http://localhost:11434/v1" }
+  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+  { label: "阿里百炼", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+  { label: "火山方舟", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", model: "" },
+  { label: "Ollama (本地)", baseUrl: "http://localhost:11434/v1", model: "qwen2.5:7b" }
 ] as const
 
 export const DEFAULT_SYSTEM_PROMPT = `You are a real-time assistant for meetings and interviews. Give the actual answer to what was asked, the way a knowledgeable person would say it out loud.
@@ -277,6 +353,7 @@ export const DEFAULT_SETTINGS: Settings = {
   shortcuts: DEFAULT_SHORTCUTS,
   resume: "",
   lastJd: "",
+  llm: DEFAULT_LLM_CONFIG,
   cloud: null
 }
 

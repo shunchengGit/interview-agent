@@ -1,73 +1,78 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { api } from "@/lib/api"
+import { isLlmConfigured, isLlmVerified } from "@shared/types"
 import { cn } from "@/lib/utils"
-import { AccountPage } from "./AccountPage"
-import { errorText, useAccount, useInterview, useLiveElapsed, useMeetings, useToast } from "./hooks"
-import { useEvent } from "@/lib/hooks"
+import { useEvent, useSettings } from "@/lib/hooks"
+import { useInterview, useLiveElapsed, useMeetings, useToast } from "./hooks"
 import { InterviewPage } from "./InterviewPage"
-import { LoginPage } from "./LoginPage"
+import { ModelConfigForm } from "./ModelConfigForm"
 import { NewInterviewPage } from "./NewInterviewPage"
 import { RecordPage } from "./RecordPage"
-import { Button, Modal, money, relTime, Toast, clock } from "./ui"
+import { SettingsPage } from "./SettingsPage"
+import { relTime, Toast, clock } from "./ui"
 
 /**
- * interview-agent's main window. Left: new interview, recent interviews (expand / collapse), account.
- * Right: the current page. Sign-in comes first.
+ * interview-agent's main window.
+ * Left: new interview, recent interviews (expand / collapse), settings (with Model Config as sub-page).
+ * Right: first-run model onboarding when unconfigured, or the current page.
  */
 
-type Page = { name: "new" } | { name: "live" } | { name: "record"; id: string } | { name: "account"; focusResume?: boolean }
+type Page =
+  | { name: "new" }
+  | { name: "live" }
+  | { name: "record"; id: string }
+  | { name: "settings"; focusResume?: boolean }
 
 const RECENT_BASE = 5
 const RECENT_STEP = 10
 
 export function AppWindow() {
-  const account = useAccount()
+  const [settings] = useSettings()
   const interview = useInterview()
   const [meetings] = useMeetings()
   const [page, setPage] = useState<Page>({ name: "new" })
   const [shown, setShown] = useState(RECENT_BASE)
-  const [contactAdmin, setContactAdmin] = useState(false)
+  const [skippedOnboarding, setSkippedOnboarding] = useState(false)
   const [toastText, toast] = useToast()
   useEvent("app:toast", (msg) => toast(msg))
   const [newKey, setNewKey] = useState(0)
-  const [notice, setNotice] = useState<string | null>(null)
 
-  const active = interview?.billing.status === "active" || interview?.starting === true
-  const elapsed = useLiveElapsed(interview?.billing.status, interview?.billing.elapsedSeconds ?? 0)
+  const active = interview?.timer.status === "active" || interview?.starting === true
+  const elapsed = useLiveElapsed(interview?.timer.status, interview?.timer.elapsedSeconds ?? 0)
   // A running interview always wins: after a restart or a refresh, go back to it.
-  useEffect(() => { if (active && page.name !== "live" && page.name !== "account" && page.name !== "record") setPage({ name: "live" }) }, [active]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (active && page.name !== "live" && page.name !== "settings" && page.name !== "record") {
+      setPage({ name: "live" })
+    }
+  }, [active]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The menu bar asked for a page: a saved interview, or the new-interview form.
+  // The menu bar asked for a page: a saved interview, model, settings, or the new-interview form.
   useEvent("app:navigate", (nav) => {
     if (nav.page === "record" && nav.id) { setPage({ name: "record", id: nav.id }); return }
-    if (nav.page === "account") { setPage({ name: "account" }); return }
+    if (nav.page === "model" || nav.page === "settings") { setPage({ name: "settings" }); return }
     if (nav.page === "new") { setNewKey((k) => k + 1); setPage({ name: "new" }) }
   })
 
   const onEnded = useCallback((meetingId: string | null) => {
-    const b = interview?.billing
-    if (b?.notice) setNotice(b.notice)
-    else if (b) toast(`面试已结束 · ${clock(elapsed)} · ${money(b.costFen)}`)
+    toast(`面试已结束 · ${clock(elapsed)}`)
     setPage(meetingId ? { name: "record", id: meetingId } : { name: "new" })
-  }, [interview?.billing, toast, elapsed])
+  }, [toast, elapsed])
 
   const newInterview = () => {
-    // One interview at a time.
     if (active) { toast("已有面试在进行中"); return setPage({ name: "live" }) }
     setNewKey((k) => k + 1)
     setPage({ name: "new" })
   }
 
   const record = useMemo(() => (page.name === "record" ? meetings.find((m) => m.id === page.id) ?? null : null), [page, meetings])
-
-  if (!account) return null
-  if (account.status !== "signed-in") return <LoginPage account={account} />
+  const llmReady = isLlmConfigured(settings?.llm)
+  const llmVerified = isLlmVerified(settings?.llm)
+  const showOnboarding = Boolean(settings && !llmReady && !skippedOnboarding && !active && page.name === "new")
 
   const rest = meetings.length - shown
   return (
     <div className="flex h-full">
       <aside className="drag flex w-64 flex-none flex-col bg-[#dbe9f8] px-2.5 pb-2.5 pt-11">
-        <div className="px-2.5 pb-3 text-base font-bold">面试助手<span className="ml-1 text-[11px] font-normal text-[#6f7887]">0.1</span></div>
+        <div className="px-2.5 pb-3 text-base font-bold">面试助手<span className="ml-1 text-[11px] font-normal text-[#6f7887]">本地直连</span></div>
         <SideItem on={page.name === "new"} onClick={newInterview}>
           <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 8v8M8 12h8" /></svg>
           新建面试
@@ -98,29 +103,69 @@ export function AppWindow() {
         )}
 
         <div className="mt-auto border-t border-[#c7d9ee] pt-2">
-          <button className={cn("no-drag flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-[#cfe0f4]", page.name === "account" && "bg-[#c3d8f2]")}
-            onClick={() => setPage({ name: "account" })} title="账户与设置">
-            <span className="grid h-8 w-8 flex-none place-items-center rounded-full bg-gradient-to-br from-[#5b8cf5] to-[#7a4fd8] font-bold text-white">{(account.username ?? "?").slice(0, 1).toUpperCase()}</span>
-            <span className="min-w-0 flex-1 leading-tight"><b className="block text-[13px]">{account.username}</b><small className="text-xs text-[#6f7887]">余额 {money(account.balanceFen)}</small></span>
+          <button className={cn("no-drag flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-[#cfe0f4]", page.name === "settings" && "bg-[#c3d8f2]")}
+            onClick={() => setPage({ name: "settings" })} title="设置">
+            <span className="relative grid h-8 w-8 flex-none place-items-center rounded-full bg-gradient-to-br from-[#5b8cf5] to-[#7a4fd8] text-white">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              <span className={cn(
+                "absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#dbe9f8]",
+                llmVerified ? "bg-[#259552]" : "bg-[#e0a020]"
+              )} />
+            </span>
+            <span className="min-w-0 flex-1 leading-tight">
+              <b className="block text-[13px]">设置</b>
+              <small className={cn("block truncate text-[11px]", llmVerified ? "text-[#6f7887]" : "text-[#c07a10]")}>
+                {!llmReady ? "未配置模型" : llmVerified ? settings!.llm.model : `${settings!.llm.model} · 未验证`}
+              </small>
+            </span>
             <svg viewBox="0 0 24 24" className="h-4 w-4 flex-none text-[#7d8a9c]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
           </button>
         </div>
       </aside>
 
       <main className="min-w-0 flex-1">
-        {page.name === "new" && (
-          <NewInterviewPage key={newKey} account={account} onStarted={() => setPage({ name: "live" })}
-            onEditResume={() => setPage({ name: "account", focusResume: true })} onContactAdmin={() => setContactAdmin(true)} />
+        {showOnboarding && (
+          <div className="scroll relative h-full bg-gradient-to-b from-[#dcebfb] via-[#eef5fd] to-white px-9 pb-10 pt-10">
+            <div className="drag absolute inset-x-0 top-0 h-11" />
+            <div className="mx-auto w-[min(560px,100%)]">
+              <div className="mb-5 text-center">
+                <h1 className="text-2xl font-bold text-[#123b7a]">欢迎使用面试助手</h1>
+                <p className="mt-1.5 text-[13px] text-[#6f7887]">
+                  本地语音转写离线免费运行；填入你的 OpenAI 兼容大模型 API 即可开始实时回答。
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white px-6 py-5 shadow-[0_8px_30px_rgba(47,107,242,0.12),0_0_0_1px_rgba(47,107,242,0.06)]">
+                <ModelConfigForm
+                  compact
+                  toast={toast}
+                  onVerifiedSave={() => setSkippedOnboarding(true)}
+                  onSaveOnly={() => setSkippedOnboarding(true)}
+                  extraAction={
+                    <button type="button" onClick={() => setSkippedOnboarding(true)}
+                      className="text-xs text-[#6f7887] hover:text-[#1f2733] hover:underline">
+                      稍后再配，先逛逛
+                    </button>
+                  }
+                />
+              </div>
+            </div>
+          </div>
         )}
-        {page.name === "live" && interview && <InterviewPage view={interview} onEnded={onEnded} />}
+        {!showOnboarding && page.name === "new" && (
+          <NewInterviewPage key={newKey} onStarted={() => setPage({ name: "live" })}
+            onEditResume={() => setPage({ name: "settings", focusResume: true })}
+            toast={toast} />
+        )}
+        {page.name === "live" && interview && <InterviewPage view={interview} onEnded={onEnded} toast={toast} />}
         {page.name === "record" && (record
           ? <RecordPage meeting={record} onDeleted={() => { toast("已删除"); setPage({ name: "new" }) }} />
           : <div className="grid h-full place-items-center text-[#6f7887]">记录不存在</div>)}
-        {page.name === "account" && <AccountPage account={account} focusResume={Boolean(page.focusResume)} onContactAdmin={() => setContactAdmin(true)} toast={toast} />}
+        {page.name === "settings" && <SettingsPage focusResume={Boolean(page.focusResume)} toast={toast} />}
       </main>
 
-      {contactAdmin && <ContactAdmin username={account.username ?? ""} balanceFen={account.balanceFen} priceFenPerMinute={account.priceFenPerMinute} onClose={() => setContactAdmin(false)} toast={toast} />}
-      {notice && <Modal title="面试已结束" actions={<Button variant="primary" onClick={() => setNotice(null)}>知道了</Button>}>{notice}</Modal>}
       <Toast text={toastText} />
     </div>
   )
@@ -137,32 +182,4 @@ function SideItem({ on, onClick, title, children }: { on: boolean; onClick: () =
 
 function MoreButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return <button onClick={onClick} className="rounded-lg px-2.5 py-1.5 text-[13px] text-[#6f7887] hover:bg-[#cfe0f4] hover:text-[#1f2733]">{children}</button>
-}
-
-/** Balances are topped up by an administrator: show the account to send them, and re-read the balance. */
-function ContactAdmin({ username, balanceFen, priceFenPerMinute, onClose, toast }: { username: string; balanceFen: number | null; priceFenPerMinute: number; onClose: () => void; toast: (t: string) => void }) {
-  const [balance, setBalance] = useState(balanceFen)
-  const [busy, setBusy] = useState(false)
-  const refresh = async () => {
-    setBusy(true)
-    try {
-      const s = await api.invoke("account:refresh")
-      setBalance(s.balanceFen)
-      if ((s.minutesLeft ?? 0) < 1) toast("余额仍不足，请联系管理员确认是否已充值")
-      else { toast(`余额已更新：${money(s.balanceFen)}`); onClose() }
-    } catch (err) { toast(errorText(err)) } finally { setBusy(false) }
-  }
-  return (
-    <Modal title="充值请联系系统管理员" actions={<>
-      <Button onClick={onClose}>关闭</Button>
-      <Button variant="primary" disabled={busy} onClick={() => void refresh()}>{busy ? "刷新中…" : "刷新余额"}</Button>
-    </>}>
-      余额由系统管理员充值，按面试时长每分钟扣 {money(priceFenPerMinute)}。请把下面的账号发给管理员，充值完成后点“刷新余额”。
-      <div className="mt-4 flex items-center gap-6 rounded-xl bg-[#f5f8fd] px-3.5 py-3 text-[#1f2733]">
-        <div><div className="text-xs text-[#6f7887]">账号</div><b className="text-base">{username}</b></div>
-        <div><div className="text-xs text-[#6f7887]">当前余额</div><b className="text-base">{money(balance)}</b></div>
-        <Button size="sm" className="ml-auto" onClick={() => void navigator.clipboard.writeText(username).then(() => toast("账号已复制"), () => toast("复制失败，请手动记下账号"))}>复制账号</Button>
-      </div>
-    </Modal>
-  )
 }

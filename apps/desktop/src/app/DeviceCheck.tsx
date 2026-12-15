@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { CheckStatus } from "@shared/interview"
-import type { AccountState } from "@shared/account"
+import { llmConfigSignature } from "@shared/types"
 import { api } from "@/lib/api"
 import { listAudioInputs, startAudioCapture, type AudioCapture, type AudioInputDevice } from "@/lib/audio"
 import { useSettings } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
-import { money } from "./ui"
 
 /**
  * Pre-interview checks, run automatically. All must pass (or be warnings) before the interview can start.
@@ -44,10 +43,9 @@ async function playTestTone(): Promise<void> {
   } catch { /* no output device */ }
 }
 
-export function DeviceCheck({ account, onChange, onContactAdmin }: {
-  account: AccountState
+export function DeviceCheck({ onChange, onOpenModel }: {
   onChange: (r: CheckResult) => void
-  onContactAdmin: () => void
+  onOpenModel: () => void
 }) {
   const [settings, update] = useSettings()
   const [rows, setRows] = useState<Record<keyof CheckResult, Row>>({
@@ -166,19 +164,29 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
   }, [set])
 
   const checkNetwork = useCallback(async (id: number) => {
-    set("network", { status: "running", text: "检测中" })
-    const h = await api.invoke("health:check")
+    set("network", { status: "running", text: "正在测试模型接口连通性…" })
+    const res = await api.invoke("llm:test")
     if (id !== run.current) return
-    if (!h.ok) return set("network", { status: "fail", text: h.error ?? "无法连接服务", fix: { label: "重试", run: () => void checkNetwork(run.current) } })
-    let a = account
-    try { a = await api.invoke("account:refresh") } catch { /* shows the last known balance */ }
-    if (id !== run.current) return
-    const mins = a.minutesLeft ?? 0
-    const base = `延迟 ${h.latencyMs} ms · 余额 ${money(a.balanceFen)} · 约可面试 ${mins} 分钟`
-    if (mins < 1) set("network", { status: "fail", text: `余额不足 1 分钟`, fix: { label: "联系管理员", run: onContactAdmin } })
-    else if (mins < 30) set("network", { status: "warn", text: `${base}。余额偏低，建议先联系管理员充值`, fix: { label: "联系管理员", run: onContactAdmin } })
-    else set("network", { status: "ok", text: base })
-  }, [account, onContactAdmin, set])
+    if (!res.ok) {
+      const needsConfig = /模型配置|模型设置|API Key|Base URL|模型名称/.test(res.error ?? "")
+      return set("network", {
+        status: "fail",
+        text: res.error ?? "模型接口连接失败",
+        fix: needsConfig
+          ? { label: "去配置模型", run: onOpenModel }
+          : { label: "修改配置", run: onOpenModel }
+      })
+    }
+    const llm = settings?.llm
+    if (llm) {
+      const sig = llmConfigSignature(llm)
+      if (llm.verifiedKey !== sig) {
+        void update({ llm: { ...llm, verifiedKey: sig, verifiedAt: Date.now(), verifiedLatencyMs: res.latencyMs ?? 0 } })
+      }
+    }
+    const modelName = llm?.model || "已配置模型"
+    set("network", { status: "ok", text: `已连接 ${modelName} · 延迟 ${res.latencyMs ?? 0} ms` })
+  }, [onOpenModel, set, settings?.llm, update])
 
   const restart = useCallback(async () => {
     const id = ++run.current
@@ -186,6 +194,10 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
   }, [checkAudio, checkModel, checkNetwork, checkScreen])
 
   useEffect(() => { if (settings) void restart() }, [settings?.audioDeviceId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Re-test LLM card immediately when the user edits model config in the in-place modal.
+  useEffect(() => {
+    if (settings && run.current > 0) void checkNetwork(run.current)
+  }, [settings?.llm.baseUrl, settings?.llm.apiKey, settings?.llm.model]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { run.current++; stopCapture() }, [])
 
   return (
@@ -207,7 +219,7 @@ export function DeviceCheck({ account, onChange, onContactAdmin }: {
         </Card>
         <Card title="屏幕录制" row={rows.screen} />
         <Card title="本地中文转写" row={rows.model} />
-        <Card title="网络与余额" row={rows.network} />
+        <Card title="模型与 API" row={rows.network} />
       </div>
     </div>
   )

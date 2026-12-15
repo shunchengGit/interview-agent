@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events"
 import { ANSWER_FORMAT, ANSWER_LENGTHS, type ChatMessage, type Prompt, type ScreenshotResult, type Settings, type Utterance } from "../../shared/types"
 import type { Capture } from "./capture"
-import { describeRelayError, type Llm, type LlmMessage } from "./llm"
+import { describeLlmError, type Llm, type LlmMessage } from "./llm"
 import type { RecordingSession } from "./session"
 import type { SettingsStore } from "./settings"
 import { t } from "../../shared/i18n"
@@ -309,7 +309,7 @@ function letterCount(text: string): number {
 }
 
 function errorText(err: unknown): string {
-  return describeRelayError(err)
+  return describeLlmError(err)
 }
 
 function newId(): string {

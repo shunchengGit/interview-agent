@@ -885,9 +885,7 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
     </div>
     <div class="header-meta">
       <div class="meta-group">
-        <span class="meta-item"><span class="dot" style="background:var(--green)"></span>已扣 <b id="cost">¥0.00</b></span>
-        <span class="meta-item"><span class="dot" style="background:var(--blue)"></span>余额 <b id="balance">—</b></span>
-        <span class="meta-item" id="remainWrap" style="display:none"><span class="dot" style="background:var(--orange)"></span>约 <b id="remainMin">—</b></span>
+        <span class="meta-item"><span class="dot" style="background:var(--blue)"></span><span>本地直连模式</span></span>
       </div>
       <span class="meta-item" id="connText"><span class="dot" style="background:var(--green)"></span><span>实时同步中</span></span>
     </div>
@@ -1354,13 +1352,13 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
     if (!isAns) scrollTranscriptToBottom(false);
   };
 
-  function updateSessionChip(session, starting, billing) {
+  function updateSessionChip(session, starting, timer) {
     const dot = document.getElementById('headerDot');
     const chip = document.getElementById('chipRecording');
     const txt = document.getElementById('chipRecText');
     const timerEl = document.getElementById('timer');
 
-    if (billing && billing.status === 'ended') {
+    if (timer && timer.status === 'ended') {
       isRecording = false;
       dot.className = 'live-dot ended';
       timerEl.classList.add('idle');
@@ -1415,29 +1413,19 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
     }
   }
 
-  function updateBilling(b) {
-    if (!b) return;
-    if (b.elapsedSeconds != null) {
-      elapsed = b.elapsedSeconds;
+  function updateTimer(t) {
+    if (!t) return;
+    if (t.elapsedSeconds != null) {
+      elapsed = t.elapsedSeconds;
       document.getElementById('timer').textContent = clock(elapsed);
     }
-    document.getElementById('cost').textContent = money(b.costFen);
-    document.getElementById('balance').textContent = money(b.balanceFen);
-    const remainWrap = document.getElementById('remainWrap');
-    if (b.balanceFen != null && b.billedMinutes > 0 && b.costFen > 0) {
-      const rate = b.costFen / b.billedMinutes;
-      const mins = Math.max(0, Math.floor(b.balanceFen / rate));
-      document.getElementById('remainMin').textContent = mins + ' 分钟';
-      remainWrap.style.display = 'inline-flex';
-      remainWrap.classList.toggle('low-balance', mins <= 5);
-    }
-    if (b.status === 'ended') {
+    if (t.status === 'ended') {
       interviewEnded = true;
       if (eventSource) { eventSource.close(); eventSource = null; }
       setConnected(true);
       document.getElementById('endedTitle').textContent = '面试已结束';
-      const reasonText = (b.endReason && END_REASONS[b.endReason]) ? END_REASONS[b.endReason] + ' · ' : '';
-      document.getElementById('endedInfo').textContent = reasonText + '时长 ' + clock(elapsed) + ' · 扣费 ' + money(b.costFen);
+      const reasonText = (t.endReason && END_REASONS[t.endReason]) ? END_REASONS[t.endReason] + ' · ' : '';
+      document.getElementById('endedInfo').textContent = reasonText + '时长 ' + clock(elapsed);
       document.getElementById('endedOverlay').classList.add('show');
       document.getElementById('controls').style.display = 'none';
       if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
@@ -1835,7 +1823,7 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
         updateWindowState(!nextHidden);
         showToast(nextHidden ? '已隐藏桌面端窗口（预览模式）' : '已显示桌面端窗口（预览模式）');
       } else if (cmd === 'end') {
-        updateBilling({ status: 'ended', endReason: 'user', elapsedSeconds: elapsed, costFen: 120, balanceFen: 1880 });
+        updateTimer({ status: 'ended', endReason: 'user', elapsedSeconds: elapsed });
       }
       return true;
     }
@@ -1880,9 +1868,9 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
       document.getElementById('role').textContent = d.role || '面试';
       updateWindowState(d.windowVisible);
       setBusy(d.busy);
-      updateBilling(d.billing);
-      updateSessionChip(d.session, d.starting, d.billing);
-      if (d.billing && d.billing.status === 'active') startTimer();
+      updateTimer(d.timer);
+      updateSessionChip(d.session, d.starting, d.timer);
+      if (d.timer && d.timer.status === 'active') startTimer();
 
       const incomingAns = d.history || [];
       const incomingSegs = d.segments || [];
@@ -1912,9 +1900,9 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
       const d = JSON.parse(e.data);
       if (d.role) document.getElementById('role').textContent = d.role;
       updateWindowState(d.windowVisible);
-      updateBilling(d.billing);
-      updateSessionChip(d.session, d.starting, d.billing);
-      if (d.billing && d.billing.status === 'active' && !elapsedTimer) startTimer();
+      updateTimer(d.timer);
+      updateSessionChip(d.session, d.starting, d.timer);
+      if (d.timer && d.timer.status === 'active' && !elapsedTimer) startTimer();
     });
 
     es.addEventListener('answer', function(e) {
@@ -1968,7 +1956,7 @@ export const PANEL_HTML = String.raw`<!DOCTYPE html>
   function loadDemoData() {
     document.getElementById('chipDemo').style.display = 'inline-flex';
     document.getElementById('role').textContent = 'iOS 高级工程师 · 技术二面';
-    updateBilling({ status: 'active', elapsedSeconds: 755, billedMinutes: 12, costFen: 120, balanceFen: 1880 });
+    updateTimer({ status: 'active', elapsedSeconds: 755 });
     updateSessionChip({ status: 'recording' }, false, { status: 'active' });
     updateWindowState(true);
     startTimer();

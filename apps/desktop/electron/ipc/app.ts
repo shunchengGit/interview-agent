@@ -1,56 +1,42 @@
-import { ipcMain, type IpcMainInvokeEvent } from "electron"
+import { dialog, ipcMain, type IpcMainInvokeEvent } from "electron"
+import path from "node:path"
 import type { InvokeChannel, InvokeMap } from "../../shared/ipc"
-import type { AccountService } from "../services/account"
-import type { BillingService } from "../services/billing"
 import type { InterviewController } from "../services/interview"
+import { validateLlmConfig, type Llm } from "../services/llm"
 import type { MeetingStore } from "../services/meetings"
+import { parseResumeFromFile, RESUME_EXTENSIONS } from "../services/resumeImport"
+import type { SettingsStore } from "../services/settings"
 import { trustedFrame } from "./guard"
 import type { AppWindow } from "../windows/AppWindow"
 
 /**
- * IPC for interview-agent's own window: account, interview, history, device check.
+ * IPC for interview-agent's own window: interview, history, LLM connection test, PDF resume import.
  * Only the app window may call these.
  */
 
 interface Deps {
   appWindow: AppWindow
-  account: AccountService
-  billing: BillingService
   interview: InterviewController
   meetings: MeetingStore
-  apiUrl: string
+  llm: Llm
+  settings: SettingsStore
 }
 
 type Handler<K extends InvokeChannel> = (event: IpcMainInvokeEvent, ...args: Parameters<InvokeMap[K]>) => ReturnType<InvokeMap[K]> | Promise<ReturnType<InvokeMap[K]>>
 
-export function registerAppIpc({ appWindow, account, billing, interview, meetings, apiUrl }: Deps): void {
+export function registerAppIpc({ appWindow, interview, meetings, llm, settings }: Deps): void {
   const handle = <K extends InvokeChannel>(channel: K, fn: Handler<K>) => {
     ipcMain.handle(channel, async (event, ...args) => {
       try {
         if (!trustedFrame(appWindow.owns(event.sender), event.senderFrame, event.sender.mainFrame)) throw new Error("Untrusted IPC sender")
         return await fn(event, ...(args as Parameters<InvokeMap[K]>))
       } catch (err) {
-        // The message reaches the user as is (api messages are already worded for them).
         const message = err instanceof Error ? err.message : String(err)
         console.error(`[ipc] ${channel}: ${message}`)
         throw new Error(message)
       }
     })
   }
-
-  handle("account:state", () => account.get())
-  handle("account:login", (_e, input) => {
-    if (!input || typeof input.username !== "string" || typeof input.password !== "string") throw new Error("请输入账号和密码")
-    return account.login(input.username.slice(0, 32), input.password.slice(0, 128))
-  })
-  handle("account:logout", async () => {
-    await interview.abort()
-    return account.logout()
-  })
-  handle("account:refresh", async () => {
-    await account.refreshMe()
-    return account.get()
-  })
 
   handle("interview:state", () => interview.view())
   handle("interview:start", (_e, setup) => {
@@ -64,19 +50,39 @@ export function registerAppIpc({ appWindow, account, billing, interview, meeting
   handle("meetings:list", () => meetings.list())
   handle("meetings:delete", (_e, id) => typeof id === "string" && meetings.delete(id))
 
-  handle("health:check", async () => {
-    const t0 = Date.now()
-    try {
-      const res = await fetch(`${apiUrl}/health`, { signal: AbortSignal.timeout(5000) })
-      if (!res.ok) return { ok: false, latencyMs: null, error: `服务异常（${res.status}）` }
-      return { ok: true, latencyMs: Date.now() - t0, error: null }
-    } catch {
-      return { ok: false, latencyMs: null, error: "无法连接服务，请检查网络" }
+  handle("llm:test", (_e, config) => llm.testConnection(config))
+
+  handle("resume:pick-file", async () => {
+    const check = validateLlmConfig(settings.get().llm)
+    if (!check.ok) throw new Error(check.error ?? "请先配置大模型 API 后再导入简历文件。")
+
+    const win = appWindow.get()
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "选择简历文件",
+      properties: ["openFile"],
+      filters: [
+        { name: "简历文件（PDF / Word / Markdown / TXT / 图片）", extensions: [...RESUME_EXTENSIONS] },
+        { name: "文档（PDF / Word / MD / TXT）", extensions: ["pdf", "docx", "md", "markdown", "txt"] },
+        { name: "图片简历（PNG / JPG / WebP）", extensions: ["png", "jpg", "jpeg", "webp"] }
+      ]
     }
+    const picked = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts)
+    if (picked.canceled || picked.filePaths.length === 0) return { cancelled: true }
+    const filePath = picked.filePaths[0]!
+    return { cancelled: false, filePath, fileName: path.basename(filePath) }
   })
 
-  account.on("state", (s) => appWindow.send("account:state", s))
-  billing.on("state", (s) => appWindow.send("billing:state", s))
+  handle("resume:import-file", async (_e, filePath) => {
+    const check = validateLlmConfig(settings.get().llm)
+    if (!check.ok) throw new Error(check.error ?? "请先配置大模型 API 后再导入简历文件。")
+    if (typeof filePath !== "string" || !filePath.trim()) throw new Error("未选择简历文件。")
+    const cleanPath = filePath.trim()
+    const resume = await parseResumeFromFile(cleanPath, llm)
+    return { resume, fileName: path.basename(cleanPath) }
+  })
+
   interview.on("state", (v) => appWindow.send("interview:state", v))
   meetings.on("changed", () => appWindow.send("meetings:changed", undefined))
 }

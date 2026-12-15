@@ -7,7 +7,8 @@ import { useEvent, useSettings } from "@/lib/hooks"
 import { renderMarkdown } from "@/lib/markdown"
 import { cn } from "@/lib/utils"
 import { errorText, useLiveElapsed } from "./hooks"
-import { Button, clock, Modal, money } from "./ui"
+import { ModelConfigModal } from "./ModelConfigModal"
+import { Button, clock, Modal } from "./ui"
 
 /**
  * The interview in progress: live transcript on the left, answers on the right, newest first.
@@ -18,12 +19,13 @@ import { Button, clock, Modal, money } from "./ui"
 
 interface Card { id: string; kind: "voice" | "shot" | "error"; question: string; text: string; streaming: boolean }
 
-export function InterviewPage({ view, onEnded }: {
+export function InterviewPage({ view, onEnded, toast }: {
   view: InterviewView
   onEnded: (meetingId: string | null) => void
+  toast?: (t: string) => void
 }) {
   const [settings] = useSettings()
-  const elapsed = useLiveElapsed(view.billing.status, view.billing.elapsedSeconds)
+  const elapsed = useLiveElapsed(view.timer.status, view.timer.elapsedSeconds)
   const { error: captureError } = useAudioCapture(view.session)
   const { lines, interim } = useLiveTranscript(view.session)
   const [cards, setCards] = useState<Card[]>([])
@@ -31,6 +33,7 @@ export function InterviewPage({ view, onEnded }: {
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [ending, setEnding] = useState(false)
   const [shotError, setShotError] = useState<string | null>(null)
+  const [showModelModal, setShowModelModal] = useState(false)
   const pendingQuestion = useRef<string | null>(null)
   const transcriptEnd = useRef<HTMLDivElement>(null)
 
@@ -104,7 +107,7 @@ export function InterviewPage({ view, onEnded }: {
         <span className={cn("inline-block h-2 w-2 rounded-full", recording ? "ia-blink bg-[#d64545]" : connecting ? "ia-blink bg-[#e0a020]" : "bg-[#aaa]")} />
         <b className="min-w-0 truncate">{view.setup?.role ?? "面试"}</b>
         <span className="tabular-nums text-[#6f7887]">{clock(elapsed)}</span>
-        <span className="text-[#6f7887]">已扣 {money(view.billing.costFen)} · 余额 {money(view.billing.balanceFen)}</span>
+        {settings?.llm?.model && <span className="text-[#6f7887]">{settings.llm.model}</span>}
         <span className="flex-1" />
         <ShareButton />
         <Button size="sm" variant="danger" onClick={() => setConfirmEnd(true)}>结束面试</Button>
@@ -127,7 +130,7 @@ export function InterviewPage({ view, onEnded }: {
                 面试官提问后会自动回答<br />屏幕上有题目时，点“截图回答”或按 ⌘ + ⇧ + S
               </div>
             )}
-            {cards.map((c, i) => <AnswerCard key={c.id} card={c} old={i > 0} fontSize={fontSize} />)}
+            {cards.map((c, i) => <AnswerCard key={c.id} card={c} old={i > 0} fontSize={fontSize} onFixModel={() => setShowModelModal(true)} />)}
           </div>
           <div className="flex flex-none items-center gap-2 border-t border-[#e3e7ee] px-4 py-3">
             <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#6f7887]">
@@ -147,14 +150,23 @@ export function InterviewPage({ view, onEnded }: {
           <Button onClick={() => setConfirmEnd(false)}>继续面试</Button>
           <Button variant="primary" disabled={ending} onClick={() => void end()}>{ending ? "正在结束…" : "结束面试"}</Button>
         </>}>
-          已进行 {clock(elapsed)}，共扣费 {money(view.billing.costFen)}。结束后停止计费，面试记录保存在这台电脑上。
+          已进行 {clock(elapsed)}。结束后面试记录将保存在这台电脑上。
         </Modal>
+      )}
+
+      {showModelModal && (
+        <ModelConfigModal
+          title="临时更换模型配置"
+          subtitle="修改将立即生效，不会中断当前的录音与实时转写。"
+          onClose={() => setShowModelModal(false)}
+          toast={toast}
+        />
       )}
     </div>
   )
 }
 
-/** Shown in the transcript column while the speech engine loads: what it is doing, and that billing has not started. */
+/** Shown in the transcript column while the speech engine loads. */
 function Preparing({ stage }: { stage: string }) {
   return (
     <div className="m-auto flex flex-col items-center gap-3 px-6 py-8 text-center">
@@ -162,7 +174,7 @@ function Preparing({ stage }: { stage: string }) {
       <div>
         <div className="text-[15px] font-semibold text-[#1f2733]">{stage || "正在准备语音识别…"}</div>
         <div className="mt-1.5 text-[13px] leading-relaxed text-[#6f7887]">
-          首次启动需要加载本地模型，可能需要十几秒。<br />准备好后自动开始录音和计时，准备期间不扣费。
+          首次启动需要加载本地模型，可能需要十几秒。<br />准备好后自动开始录音和计时。
         </div>
       </div>
     </div>
@@ -178,7 +190,7 @@ function Bubble({ who, text, live }: { who: "hr" | "me"; text: string; live?: bo
   )
 }
 
-function AnswerCard({ card, old, fontSize }: { card: Card; old: boolean; fontSize: number }) {
+function AnswerCard({ card, old, fontSize, onFixModel }: { card: Card; old: boolean; fontSize: number; onFixModel: () => void }) {
   const html = useMemo(() => renderMarkdown(card.text), [card.text])
   return (
     <div className={cn("border-b border-[#e3e7ee] py-3.5 transition-opacity", old && "opacity-55 hover:opacity-100")}>
@@ -192,6 +204,12 @@ function AnswerCard({ card, old, fontSize }: { card: Card; old: boolean; fontSiz
       {card.text
         ? <div className="ia-answer mt-2 leading-relaxed" style={{ fontSize: old ? 15 : fontSize }} dangerouslySetInnerHTML={{ __html: html }} />
         : <div className="mt-2 flex items-center gap-2 text-sm text-[#6f7887]"><span className="ia-spin inline-block h-3.5 w-3.5 rounded-full border-2 border-[#cad5f5] border-t-[#2f6bf2]" />{card.kind === "shot" ? "正在识别截图…" : "正在生成…"}</div>}
+      {card.kind === "error" && (
+        <button type="button" onClick={onFixModel}
+          className="mt-2 text-xs font-medium text-[#2f6bf2] hover:underline">
+          检查 / 更换模型配置 →
+        </button>
+      )}
     </div>
   )
 }

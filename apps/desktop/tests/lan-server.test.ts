@@ -11,15 +11,11 @@ import type { ChatMessage, TranscriptSegment } from "../shared/types"
 function makeView(overrides: Partial<InterviewView> = {}): InterviewView {
   return {
     setup: { role: "后端工程师", jd: "", resume: "" },
-    billing: {
+    timer: {
       status: "active",
-      interviewId: 1,
+      startedAt: Date.now() - 120_000,
       elapsedSeconds: 120,
-      billedMinutes: 2,
-      costFen: 20,
-      balanceFen: 1980,
-      endReason: null,
-      notice: null
+      endReason: null
     },
     session: {
       status: "recording",
@@ -172,7 +168,7 @@ describe("LanServer", () => {
           srv.pushAnswer({ id: "u2", role: "user", kind: "auto", text: "Redis 持久化？", timestamp: 200 })
           srv.pushChunk("a2", "RDB")
           srv.pushAnswer({ id: "a2", role: "assistant", kind: "auto", text: "RDB 和 AOF", timestamp: 201 })
-          view = makeView({ billing: { ...view.billing, status: "ended", endReason: "user" } })
+          view = makeView({ timer: { ...view.timer, status: "ended", endReason: "user" } })
           srv.stopSoon(50)
         }, 40)
       })
